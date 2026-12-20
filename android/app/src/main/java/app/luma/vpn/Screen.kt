@@ -1,0 +1,228 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class,androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+package app.luma.vpn
+
+import android.content.Intent
+import android.net.*
+import android.os.*
+import android.provider.Settings
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.*
+import java.text.SimpleDateFormat
+import java.util.*
+
+val blue=Color(0xFF3978F6)
+val mint=Color(0xFF20B486)
+val ink=Color(0xFF172033)
+val gray=Color(0xFF7B8496)
+val red=Color(0xFFEF5350)
+val wash=Color(0xFFF7F9FC)
+val line=Color(0xFFEDF0F5)
+val round=RoundedCornerShape(20.dp)
+val neutral @Composable get()=MaterialTheme.colorScheme.surfaceVariant
+val english=compositionLocalOf {false}
+@Composable fun tr(c:String,e:String)=if(english.current) e else c
+fun bytes(n:Long?):String {
+    if(n==null) return "未提供"
+    var value=n.toDouble()
+    var i=0
+    while(value>=1024 && i<4) {value/=1024;i++}
+    return (if(i==0) n.toString() else "%.1f".format(value))+" "+listOf("B","KB","MB","GB","TB")[i]
+}
+fun date(value:Long?)=value?.let {SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.getDefault()).format(Date(it))}?:"未提供"
+fun delayText(m:Measure?)=when(m?.ms) {null,0->"未测速";-1->"不可达";else->m.ms.toString()+" ms"}
+fun region(n:Node)=Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}").find(n.name)?.value?:""
+@Composable fun Small(text:String,color:Color=gray)=Text(text,color=color,fontSize=13.sp,lineHeight=19.sp)
+@Composable fun Head(text:String)=Text(text,fontWeight=FontWeight.SemiBold,fontSize=18.sp)
+@Composable fun RowScope.Title(title:String,desc:String="") {
+    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+        Text(title,fontWeight=FontWeight.Medium,fontSize=16.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+        if(desc.isNotEmpty()) Small(desc)
+    }
+}
+@Composable fun Action(icon:ImageVector,name:String,color:Color=blue,click:()->Unit) {
+    IconButton(onClick=click){Icon(icon,name,tint=color)}
+}
+@Composable fun Entry(icon:ImageVector,title:String,desc:String="",end:@Composable (()->Unit)?=null,click:()->Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick=click).heightIn(min=56.dp).padding(horizontal=14.dp,vertical=9.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
+        Icon(icon,null,tint=blue,modifier=Modifier.size(22.dp))
+        Title(title,desc)
+        if(end!=null) end() else Icon(Icons.Outlined.ChevronRight,null,tint=gray)
+    }
+}
+@Composable fun Screen(a:MainActivity) {
+    val data by a.luma.state.collectAsStateWithLifecycle()
+    val s=data?:State()
+    val v by live.collectAsStateWithLifecycle()
+    val note by a.luma.notice.collectAsStateWithLifecycle()
+    val snackbar=remember {SnackbarHostState()}
+    val dark=s.theme==1 || s.theme==2 && isSystemInDarkTheme()
+    LaunchedEffect(note) { if(note.isNotEmpty()) {snackbar.showSnackbar(note);a.message("")} }
+    LaunchedEffect(s.hours,s.wifi,s.profiles) {if(data!=null) schedule(a,s)}
+    LaunchedEffect(s.hide) { if(s.hide) a.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else a.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+    val colors=if(dark) darkColorScheme(primary=Color(0xFF88B1FF),surfaceVariant=Color(0xFF222B3B))
+        else lightColorScheme(primary=blue,surface=Color.White,background=Color.White,onBackground=ink,onSurface=ink,surfaceVariant=wash,outlineVariant=line,surfaceContainerLow=wash)
+    CompositionLocalProvider(english provides s.english) {
+        MaterialTheme(colorScheme=colors) {
+            val titles=if(s.english) listOf("Home","Nodes","Profiles","Settings") else listOf("首页","节点","订阅","设置")
+            val icons=listOf(Icons.Outlined.Home,Icons.Outlined.Hub,Icons.Outlined.Layers,Icons.Outlined.Settings)
+            Scaffold(snackbarHost={SnackbarHost(snackbar)},bottomBar={
+                Column {
+                    HorizontalDivider(color=if(dark) neutral else line)
+                    NavigationBar(containerColor=colors.surface,tonalElevation=0.dp) {
+                        titles.forEachIndexed {i,t->
+                            NavigationBarItem(a.page==i,{a.page=i},icon={Icon(icons[i],null)},label={Text(t,fontSize=12.sp)},
+                                colors=NavigationBarItemDefaults.colors(selectedIconColor=blue,selectedTextColor=blue,indicatorColor=blue.copy(alpha=.09f),unselectedIconColor=gray,unselectedTextColor=gray))
+                        }
+                    }
+                }
+            }) { padding->
+                Column(Modifier.padding(padding).fillMaxSize().widthIn(max=680.dp)) {
+                    Row(Modifier.fillMaxWidth().height(66.dp).padding(start=22.dp,end=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                        if(a.page==0) {
+                            Image(painterResource(R.drawable.logo),null,Modifier.size(34.dp))
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        Text(if(a.page==0) "Luma VPN" else titles[a.page],fontSize=if(a.page==0) 22.sp else 25.sp,fontWeight=FontWeight.Bold,letterSpacing=(-.5).sp,modifier=Modifier.weight(1f))
+                        if(a.page==2) Action(Icons.Outlined.Refresh,"更新全部"){refreshAll(a,s)}
+                        if(a.page!=3) Action(Icons.Outlined.Add,"添加订阅"){a.dialog="add"}
+                    }
+                    Box(Modifier.fillMaxWidth().height(3.dp)) {if(a.busy) LinearProgressIndicator(Modifier.fillMaxWidth())}
+                    if(data==null) Box(Modifier.fillMaxSize(),Alignment.Center) {CircularProgressIndicator()}
+                    else when(a.page) {
+                        0->Home(a,s,v)
+                        1->Nodes(a,s,v)
+                        2->Profiles(a,s,v)
+                        3->Preferences(a,s,v)
+                    }
+                }
+            }
+            Sheets(a,s,v)
+        }
+    }
+}
+@Composable fun Home(a:MainActivity,s:State,v:Live) {
+    val n=v.node?:remember(s){s.pick()}
+    val connected=v.phase==Phase.ON
+    val spinning=v.phase in listOf(Phase.STARTING,Phase.CHECK,Phase.RETRY,Phase.CHANGE,Phase.STOPPING)
+    val warn=v.phase in listOf(Phase.BAD,Phase.LOST,Phase.FAIL)
+    val color=if(connected) mint else if(warn) red else blue
+    val plain=s.mode==2 && !v.active
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val top=(maxHeight*.075f).coerceIn(10.dp,76.dp)
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=22.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+            Spacer(Modifier.height(top))
+            Box(Modifier.size(192.dp).background(color.copy(alpha=.045f),CircleShape),Alignment.Center) {
+                Box(Modifier.size(170.dp).shadow(13.dp,CircleShape,ambientColor=color,spotColor=color)
+                    .background(MaterialTheme.colorScheme.surface,CircleShape).border(1.dp,color.copy(alpha=.15f),CircleShape)
+                    .clip(CircleShape).clickable {a.connect()},Alignment.Center) {
+                    Icon(Icons.Outlined.PowerSettingsNew,"连接或断开",Modifier.size(74.dp),tint=color)
+                }
+                if(spinning && s.motion) CircularProgressIndicator(Modifier.size(178.dp),color=color,strokeWidth=2.dp)
+            }
+            Spacer(Modifier.height(18.dp))
+            val title=when {
+                plain->tr("直连 · VPN 已关闭","Direct · VPN off")
+                v.phase==Phase.OFF && n==null->tr("添加订阅","Add a profile")
+                v.phase==Phase.OFF->tr("点击连接","Tap to connect")
+                connected->tr("已连接","Connected")
+                else->v.phase.title
+            }
+            Text(title,fontSize=if(title.length>12) 19.sp else 24.sp,fontWeight=FontWeight.SemiBold,color=if(connected||warn) color else MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.height(5.dp))
+            LiveTime(v,when {
+                v.error.isNotEmpty()->v.error
+                plain->tr("当前使用本地网络","Using local network")
+                n==null->tr("点按电源或右上角 ＋ 导入节点","Tap power or + to import")
+                spinning->tr("点按电源取消","Tap power to cancel")
+                else->tr("未连接","Disconnected")
+            })
+            if(connected && v.ipv4Only) Small(tr("当前线路 IPv6 不通，已使用 VPN 内的 IPv4","IPv6 unavailable · IPv4 over VPN"))
+            if(warn) Row {
+                TextButton({if(v.active) a.command(SWITCH) else a.connect()}) {Text("重试")}
+                TextButton({a.page=1}){Text("切换节点")}
+            }
+            Spacer(Modifier.height(top.coerceAtMost(56.dp)))
+            Surface(shape=round,color=neutral,modifier=Modifier.fillMaxWidth()) {
+                Row(Modifier.clickable {if(n==null) a.dialog="add" else a.page=1}.padding(17.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Box(Modifier.size(42.dp).background(blue.copy(alpha=.09f),CircleShape),Alignment.Center) {
+                        val flag=n?.let(::region).orEmpty()
+                        if(flag.isEmpty()) Icon(Icons.Outlined.Language,null,tint=blue) else Text(flag,fontSize=22.sp)
+                    }
+                    Title(n?.let(s::label)?:tr("尚未导入订阅","No profiles"),if(n==null) tr("导入链接或二维码","Import a link or QR code") else
+                        (if(s.selected.isBlank()) tr("自动优选","Automatic") else n.type.uppercase())+"  ·  "+delayText(s.stats[n.id]))
+                    Icon(Icons.Outlined.ChevronRight,null,tint=gray)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            if(s.speed) Speed(a,v)
+            TextButton({a.dialog="mode"}) {
+                Icon(Icons.Outlined.Tune,null,Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if(s.english) listOf("Global","Smart routing","Direct")[s.mode] else modes[s.mode])
+            }
+        }
+    }
+}
+@Composable fun LiveTime(v:Live,hint:String) {
+    var ticks by remember {mutableLongStateOf(0L)}
+    LaunchedEffect(v.since) { while(v.since>0) {ticks=(SystemClock.elapsedRealtime()-v.since)/1000; delay(1000)} }
+    Small(if(v.since==0L) hint else "%02d:%02d:%02d".format(ticks/3600,ticks/60%60,ticks%60))
+}
+@Composable fun Speed(a:MainActivity,v:Live) {
+    var totals by remember {mutableStateOf(false)}
+    var tick by remember {mutableIntStateOf(0)}
+    LaunchedEffect(v.since) {while(v.since>0){delay(1000);if(a.getSystemService(PowerManager::class.java).isInteractive) tick++}}
+    Row(Modifier.fillMaxWidth().clip(round).clickable {totals=!totals}.padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically) {
+        for(i in 0..1) {
+            if(i==1) VerticalDivider(Modifier.height(36.dp),color=neutral)
+            Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Icon(if(i==0) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward,null,Modifier.size(16.dp),tint=if(i==0) blue else mint)
+                    Small(if(i==0) (if(totals) "累计下载" else tr("下载速度","Download")) else (if(totals) "累计上传" else tr("上传速度","Upload")))
+                }
+                val amount=remember(tick,totals,v){with(v.counters) {if(i==0) (if(totals) rx else down) else (if(totals) tx else up)}}
+                Text(bytes(amount)+if(totals) "" else "/s",fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+            }
+        }
+    }
+}
+val modes=listOf("全局代理","智能分流","直连")
+@Composable fun Pop(title:String,close:()->Unit,body:@Composable ColumnScope.()->Unit) {
+    Dialog(onDismissRequest=close) {
+        Surface(shape=round,color=MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                Head(title);body()
+                TextButton(close,Modifier.align(Alignment.End)){Text(tr("关闭","Close"))}
+            }
+        }
+    }
+}
+@Composable fun Field(value:String,label:String,update:(String)->Unit) {
+    OutlinedTextField(value,update,Modifier.fillMaxWidth(),label={Text(label)},shape=RoundedCornerShape(14.dp),maxLines=5)
+}
+@Composable fun Ok(label:String,enabled:Boolean=true,click:()->Unit) {
+    Button(click,Modifier.fillMaxWidth().heightIn(min=46.dp),enabled=enabled){Text(label)}
+}
+fun refreshAll(a:MainActivity,s:State) =a.task {
+    val targets=s.profiles.filter { it.url.isNotEmpty() && !it.paused }
+    val count=targets.count {a.luma.refresh(it)}
+    a.message("更新成功 $count / "+targets.size+"，失败时保留原节点")
+}

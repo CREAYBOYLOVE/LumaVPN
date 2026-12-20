@@ -1,0 +1,312 @@
+package app.luma.vpn
+
+import android.app.*
+import android.content.*
+import android.net.*
+import android.net.NetworkCapabilities.*
+import android.os.*
+import androidx.core.app.NotificationCompat
+import com.hiddify.core.libbox.CommandServer
+import com.hiddify.core.libbox.CommandClient
+import com.hiddify.core.libbox.CommandClientOptions
+import com.hiddify.core.libbox.Libbox
+import com.hiddify.core.libbox.TunOptions
+import com.hiddify.core.libbox.OverrideOptions
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import java.util.concurrent.Executors
+
+const val START="app.luma.start"
+const val STOP="app.luma.stop"
+const val SWITCH="app.luma.switch"
+const val TEST="app.luma.test"
+enum class Phase(val title:String) {
+    OFF("点击连接"),STARTING("正在连接"),CHECK("已建立隧道，正在验证网络"),ON("已连接"),LOST("网络不可用"),
+    BAD("隧道已建立，暂时无法访问网络"),RETRY("正在重新连接"),CHANGE("正在切换节点"),STOPPING("正在断开"),FAIL("连接失败")
+}
+data class Live(val phase:Phase=Phase.OFF,val node:Node?=null,val group:String="",val since:Long=0,
+    val counters:Counters=Counters(),val error:String="",val initMs:Long=0,val tunMs:Long=0,val okMs:Long=0,val ipv4Only:Boolean=false,val totalMs:Long=0) {
+    val active get()=phase!=Phase.OFF && phase!=Phase.FAIL
+}
+val live=MutableStateFlow(Live())
+fun Context.command(action:String) {
+    if(action!=START && !live.value.active) return
+    runCatching { startForegroundService(Intent(this,Tunnel::class.java).setAction(action)) }
+        .onFailure { luma.notice.value="系统限制后台启动，请打开轻连后重试" }
+}
+fun networkRank(valid:Boolean,unmetered:Boolean,wifi:Boolean,active:Boolean):Int =
+    (if(valid) 16 else 0)+(if(active) 8 else 0)+(if(unmetered) 4 else 0)+(if(wifi) 2 else 0)
+
+fun ConnectivityManager.physical():Network? {
+    val active=activeNetwork
+    return allNetworks.mapNotNull { net->
+        val c=getNetworkCapabilities(net)?:return@mapNotNull null
+        if(!c.hasCapability(NET_CAPABILITY_NOT_VPN) || !c.hasCapability(NET_CAPABILITY_INTERNET) ||
+            getLinkProperties(net)?.interfaceName.isNullOrBlank()) return@mapNotNull null
+        net to networkRank(c.hasCapability(NET_CAPABILITY_VALIDATED),c.hasCapability(NET_CAPABILITY_NOT_METERED),
+            c.hasTransport(TRANSPORT_WIFI),net==active)
+    }.maxByOrNull { it.second }?.first
+}
+fun ConnectivityManager.tunnel()=allNetworks.firstOrNull { getNetworkCapabilities(it)?.hasTransport(TRANSPORT_VPN)==true &&
+    getLinkProperties(it)?.linkAddresses?.any {a->a.address.hostAddress=="172.28.0.1"}==true }
+private suspend fun Call.is204():Boolean=suspendCancellableCoroutine { cont->
+    cont.invokeOnCancellation {cancel()}
+    enqueue(object:Callback {
+        override fun onResponse(call:Call,response:Response) {cont.resume(response.use {it.code==204})}
+        override fun onFailure(call:Call,e:IOException) {cont.resume(false)}
+    })
+}
+suspend fun probe(net:Network?,ipv6:Boolean?=null):Int {
+    if(net==null) return -1
+    val client=http.newBuilder().socketFactory(net.socketFactory).dns(object:okhttp3.Dns {
+        override fun lookup(hostname:String)=net.getAllByName(hostname).filter {
+            ipv6==null || (it is java.net.Inet6Address)==ipv6
+        }
+    })
+        .proxy(java.net.Proxy.NO_PROXY).callTimeout(6,TimeUnit.SECONDS).build()
+    for(url in listOf("https://cp.cloudflare.com/generate_204","https://www.google.com/generate_204")) {
+        val start=SystemClock.elapsedRealtime()
+        val call=client.newCall(Request.Builder().url(url).header("Connection","close").build())
+        if(withTimeoutOrNull(6000){call.is204()}==true) return (SystemClock.elapsedRealtime()-start).toInt().coerceAtLeast(1)
+    }
+    return -1
+}
+class Tunnel:AndroidPlatform() {
+    private val thread=Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val scope=CoroutineScope(SupervisorJob()+thread)
+    private var session:Job?=null
+    private var box:CommandServer?=null
+    private var client:CommandClient?=null
+    private var handle:ParcelFileDescriptor?=null
+    private var settings=State()
+    private var lastSwitch=0L
+    @Volatile private var stopping=false
+    private val events=MutableStateFlow(0)
+    private val callback=object:ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network:Network) { events.update {it+1} }
+        override fun onLost(network:Network) {events.update {it+1}}
+        override fun onCapabilitiesChanged(network:Network,caps:NetworkCapabilities) {
+            if(cm.physical()!=underlying) events.update {it+1}
+        }
+    }
+    override fun onCreate() {
+        super.onCreate()
+        cm.registerNetworkCallback(NetworkRequest.Builder().addCapability(NET_CAPABILITY_INTERNET).addCapability(NET_CAPABILITY_NOT_VPN).build(),callback)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("vpn","VPN 连接",NotificationManager.IMPORTANCE_LOW).apply {setSound(null,null)})
+    }
+    @Synchronized private fun show(value:Live) {
+        if(stopping && value.active && value.phase!=Phase.STOPPING) return
+        live.value=value
+        sync(this)
+        if(!value.active) return
+        val open=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
+        val stop=PendingIntent.getService(this,1,Intent(this,Tunnel::class.java).setAction(STOP),PendingIntent.FLAG_IMMUTABLE)
+        val b=NotificationCompat.Builder(this,"vpn").setSmallIcon(R.drawable.power).setOngoing(true).setSilent(true)
+            .setContentTitle(value.phase.title).setContentIntent(open).setOnlyAlertOnce(true)
+            .setContentText(if(settings.hide) "Luma VPN" else value.node?.let(settings::label)?:"轻连")
+            .addAction(R.drawable.power,"断开",stop)
+        if(value.since>0) b.setWhen(System.currentTimeMillis()-SystemClock.elapsedRealtime()+value.since).setUsesChronometer(true)
+        startForeground(17,b.build())
+    }
+    override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
+        val action=intent?.action
+        if(action==STOP) { stop(true); return START_NOT_STICKY }
+        if(stopping) return START_NOT_STICKY
+        if(action==TEST && session!=null) { events.update {it+1}; return START_STICKY }
+        if(session?.isActive==true && action!=SWITCH) return START_STICKY
+        val previous=session
+        previous?.cancel()
+        show(Live(if(previous==null) Phase.STARTING else Phase.CHANGE))
+        session=scope.launch {
+            previous?.join()
+            if(previous!=null) closeCore(false)
+            try {
+                settings=luma.store.data.first()
+                if(action==null && (!settings.wanted || settings.manualStop) || settings.mode==2 || prepare(this@Tunnel)!=null)
+                    throw InputError("未获得 VPN 权限，或已选择直连")
+                val p=settings.current()?:throw InputError("请先导入订阅")
+                checkInput(!p.expired,"当前订阅已过期")
+                var node=settings.pick()?:throw InputError("没有可用节点")
+                luma.store.updateData {it.copy(wanted=true,manualStop=false)}
+                var failures=0
+                var engineErrors=0
+                var ipv4At=settings.cachedV4(node.id)
+                var attempt=SystemClock.elapsedRealtime()
+                var seen=events.value
+                while(isActive) {
+                    val next=cm.physical()
+                    if(next==null) {
+                        underlying=null
+                        show(live.value.copy(phase=Phase.LOST))
+                        if(!settings.reconnect) break
+                        events.first {it!=seen}
+                        seen=events.value
+                        continue
+                    }
+                    if(next!=underlying && box!=null) {
+                        if(!settings.reconnect) break
+                        show(Live(Phase.RETRY))
+                        closeCore(false)
+                        failures=0
+                        attempt=SystemClock.elapsedRealtime()
+                        ipv4At=luma.store.data.first().cachedV4(node.id)
+                    }
+                    underlying=next
+                    val ipv4Only=ipv4At>0
+                    if(box==null) {
+                        try { startCore(node,p,ipv4Only) } catch(e:Exception) {
+                            if(BuildConfig.DEBUG) android.util.Log.e("Luma","core stage "+e.javaClass.simpleName)
+                            if(!settings.reconnect || ++engineErrors>=3) throw InputError("内核启动失败，请检查节点、分流应用或 DNS 设置")
+                            closeCore(false)
+                            show(Live(Phase.RETRY))
+                            delay(1500L*engineErrors)
+                            continue
+                        }
+                    }
+                    ensureActive()
+                    notifyNet()
+                    setUnderlyingNetworks(arrayOf(underlying!!))
+                    val prev=live.value
+                    if(prev.phase!=Phase.ON) show(prev.copy(phase=Phase.CHECK))
+                    val (ms,disableV6)=withContext(Dispatchers.IO) {
+                        var network=cm.tunnel()
+                        for(i in 1..12) {
+                            if(network!=null) break
+                            delay(100)
+                            network=cm.tunnel()
+                        }
+                        if(settings.ipv6 && !ipv4Only) {
+                            val v6=async {withTimeoutOrNull(3500){probe(network,true)}?:-1}
+                            val v4=probe(network,false)
+                            val other=v6.await()
+                            (if(v4>0) v4 else other) to (v4>0 && other<0)
+                        } else probe(network,false) to false
+                    }
+                    ensureActive()
+                    if(cm.physical()!=underlying) continue
+                    if(disableV6) {
+                        ipv4At=System.currentTimeMillis()
+                        closeCore(false)
+                        continue
+                    }
+                    if(ms>0) {
+                        if(prev.phase!=Phase.ON) {
+                            val now=SystemClock.elapsedRealtime()
+                            show(live.value.copy(phase=Phase.ON,okMs=now-live.value.since,totalMs=now-attempt))
+                            luma.store.updateData {it.recordProxy(node.id,ms,ipv4At)}
+                        }
+                        failures=0
+                    } else {
+                        val valid=cm.getNetworkCapabilities(underlying)?.hasCapability(NET_CAPABILITY_VALIDATED)==true
+                        show(live.value.copy(phase=if(valid) Phase.BAD else Phase.LOST))
+                        if(valid) {
+                            failures++
+                            if(failures==2) luma.store.updateData {it.recordProxy(node.id,-1)}
+                        }
+                        if(valid && settings.reconnect) {
+                            if(failures==1 && ipv4Only) {
+                                ipv4At=0L
+                                show(Live(Phase.RETRY))
+                                closeCore(false)
+                                continue
+                            }
+                            if(failures==1) box?.resetNetwork()
+                            if(failures>=2 && settings.failover && p.nodes.size>1 && (lastSwitch==0L || SystemClock.elapsedRealtime()-lastSwitch>45000)) {
+                                val updated=luma.store.data.first()
+                                node=p.nodes.filter {it.id!=node.id}.minBy(updated::rank)
+                                ipv4At=updated.cachedV4(node.id)
+                                attempt=SystemClock.elapsedRealtime()
+                                lastSwitch=SystemClock.elapsedRealtime()
+                                show(Live(Phase.CHANGE))
+                                closeCore(false)
+                                failures=0
+                                continue
+                            }
+                        }
+                    }
+                    val changed=withTimeoutOrNull(if(ms>0) 120000L else (5000L shl failures.coerceAtMost(5))) { events.first{it!=seen} }
+                    if(changed!=null) seen=changed
+                }
+                if(isActive) stop(false)
+            } catch(e:CancellationException) {throw e}
+            catch(e:Exception) { stop(false,e.hint()) }
+        }
+        return START_STICKY
+    }
+    private fun startCore(node:Node,p:Profile,ipv4Only:Boolean) {
+        val t=SystemClock.elapsedRealtime()
+        check(luma.ready)
+        val core=Libbox.newCommandServer(this,this)
+        box=core
+        core.start()
+        val init=SystemClock.elapsedRealtime()-t
+        core.startOrReloadService(config(node,if(ipv4Only) settings.copy(ipv6=false) else settings),OverrideOptions())
+        check(handle!=null)
+        val now=SystemClock.elapsedRealtime()
+        val counters=Counters()
+        client=Libbox.newCommandClient(counters,CommandClientOptions().apply {
+            addCommand(Libbox.CommandStatus); statusInterval=1_000_000_000L
+        }).also {it.connect()}
+        if(!stopping && live.value.phase!=Phase.STOPPING) show(Live(Phase.CHECK,node,p.id,now,counters,initMs=init,tunMs=now-t,ipv4Only=ipv4Only))
+    }
+    override fun openTun(options:TunOptions):Int {
+        check(!stopping && prepare(this)==null)
+        val b=Builder().setUnderlyingNetworks(arrayOf(requireNotNull(underlying))).setSession("Luma VPN").setMtu(options.mtu)
+        if(Build.VERSION.SDK_INT>=29) b.setMetered(cm.getNetworkCapabilities(underlying)?.hasCapability(NET_CAPABILITY_NOT_METERED)!=true)
+        val a=options.inet4Address
+        while(a.hasNext()) a.next().let { b.addAddress(it.address(),it.prefix()) }
+        val a6=options.inet6Address
+        val hasV6=a6.hasNext()
+        while(a6.hasNext()) a6.next().let { b.addAddress(it.address(),it.prefix()) }
+        b.addRoute("0.0.0.0",0).addDnsServer("172.28.0.2")
+        if(hasV6) b.addRoute("::",0)
+        if(!settings.strict && settings.split!=0) {
+            val list=settings.apps.filter { it!=packageName && runCatching { packageManager.getApplicationInfo(it,0) }.isSuccess }
+            if(settings.split==1) {
+                check(list.isNotEmpty())
+                b.addAllowedApplication(packageName)
+                list.forEach { b.addAllowedApplication(it) }
+            } else list.forEach { b.addDisallowedApplication(it) }
+        }
+        val next=b.establish()?:error("permission")
+        handle?.close()
+        handle=next
+        return next.fd
+    }
+    private fun closeCore(release:Boolean) {
+        runCatching {client?.disconnect()}; client=null
+        runCatching {box?.closeService()}; runCatching {box?.close()}; box=null
+        if(release) {runCatching {handle?.close()}; handle=null}
+    }
+    @Synchronized private fun stop(user:Boolean,error:String="") {
+        if(stopping) return
+        stopping=true
+        session?.cancel()
+        show(Live(Phase.STOPPING))
+        scope.launch {
+            session?.join()
+            closeCore(true)
+            runCatching {luma.store.updateData {it.copy(wanted=false,manualStop=user || it.manualStop)}}
+            show(if(error.isEmpty()) Live() else Live(Phase.FAIL,error=error))
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+    override fun onRevoke()=stop(true)
+    override fun serviceStop()=stop(false,"内核已停止")
+    override fun serviceReload() {command(SWITCH)}
+    override fun onDestroy() {
+        cm.unregisterNetworkCallback(callback)
+        scope.cancel()
+        if(!stopping) {closeCore(true);show(Live())}
+        thread.close()
+        super.onDestroy()
+    }
+}

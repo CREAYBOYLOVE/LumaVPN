@@ -1,0 +1,104 @@
+package app.luma.vpn
+
+import java.util.Base64
+import org.junit.Test
+import org.junit.Assert.*
+
+class ProfilesTest {
+    private val id="00000000-0000-4000-8000-000000000001"
+    private fun b64(s:String)=Base64.getUrlEncoder().withoutPadding().encodeToString(s.toByteArray())
+    private val link="socks5://127.0.0.1:3128#A"
+    @Test fun decodeShares() {
+        val lines=listOf("vless://$id@example.test:443?security=tls&type=ws&path=%2Fpath#A",
+            "trojan://sample@example.test:443#B","ss://"+b64("aes-128-gcm:sample")+"@example.test:8388#C",
+            "vmess://"+b64("""{"v":"2","ps":"示例","add":"example.test","port":"443","id":"$id","net":"grpc","path":"sample","tls":"tls"}"""),
+            "hy2://sample@example.test:443","tuic://$id:sample@example.test:443","anytls://sample@example.test:443",link)
+        val p=parse(b64(lines.joinToString("\n")))
+        assertEquals(8,p.nodes.size)
+        assertEquals("示例",p.nodes[3].name)
+        assertTrue(p.nodes[0].config.contains("/path"))
+    }
+    @Test fun clashAndJson() {
+        val y=parse("proxies:\n  - {name: test, type: socks5, server: 127.0.0.1, port: 3128}")
+        val j=parse("""{"outbounds":[{"tag":"Y","type":"socks","server":"127.0.0.1","server_port":3128},{"type":"direct"}]}""")
+        assertEquals(j.nodes.single().id,y.nodes.single().id)
+        assertEquals(j.nodes.single().id,parse(link).nodes.single().id)
+    }
+    @Test fun mixed() {
+        val p=parse("$link\n"+link.replace("#A","#B")+"\nunknown://x\nsocks5://127.0.0.1:3129#A")
+        assertEquals(2,p.nodes.size);assertEquals(1,p.duplicates);assertEquals(1,p.failed)
+    }
+    @Test fun metadata() {
+        val p=parse(link,info="upload=7; download=8; expire=10; total=99")
+        assertEquals(15L,p.used);assertTrue(p.expired)
+        assertNull(parse(link).used);assertNull(parse(link).expiry)
+    }
+    @Test fun invalid() {
+        listOf("","<html>login</html>","javascript:bad","vless://bad@invalid:0",
+            "trojan://sample@example.test:443?allowInsecure=1","a".repeat(LIMIT+1),"[".repeat(32)+"]".repeat(32),
+            """{"type":"socks","server":"a","server_port":1,"key_path":"test"}""").forEach {assertTrue(runCatching {parse(it)}.isFailure)}
+    }
+    @Test fun guardRefresh() {
+        val p=parse((1..10).joinToString("\n"){"socks5://127.0.0.1:"+it})
+        assertTrue(runCatching {p.replaceWith(parse(link))}.isFailure)
+        assertTrue(runCatching {p.replaceWith(p.copy(failed=1))}.isFailure)
+        assertEquals(p.id,p.replaceWith(p.copy(id="new")).id)
+    }
+    @Test fun many() {
+        val p=parse((1..1000).joinToString("\n"){"socks5://127.0.0.1:"+it+"#测试"})
+        assertEquals(1000,p.nodes.size)
+        assertEquals(1000,p.nodes.map {it.id}.distinct().size)
+    }
+    @Test fun preferValidatedWifiOverMobileWhenVpnIsDefault() {
+        val mobile=networkRank(true,false,false,false)
+        val wifi=networkRank(true,true,true,false)
+        assertTrue(wifi>mobile)
+        assertTrue(mobile>networkRank(false,true,true,false))
+        assertTrue(networkRank(true,false,false,true)>wifi)
+    }
+    @Test fun bootstrapOnlyForNode() {
+        val json=org.json.JSONObject(config(parse(link).nodes.single(),State()))
+        val dns=json.getJSONObject("dns")
+        assertEquals("local",dns.getJSONArray("servers").getJSONObject(0).getString("type"))
+        assertEquals("proxy",dns.getJSONArray("servers").getJSONObject(1).getString("detour"))
+        assertEquals("remote",dns.getString("final"))
+    }
+    @Test fun realTransferOutranksPortAndPersistsFailures() {
+        val p=parse("$link\nhy2://sample@example.test:443")
+        val (tcp,udp)=p.nodes
+        val old=State().add(p).copy(last=udp.id,stats=mapOf(tcp.id to Measure().record(8),udp.id to Measure().record(405)))
+        assertEquals(udp,old.pick())
+        val tested=old.recordProxy(udp.id,405)
+        assertEquals(udp,tested.pick())
+        val bad=tested.recordProxy(udp.id,-1).copy(stats=mapOf(udp.id to Measure().record(1)))
+        assertEquals(tcp,bad.pick())
+        assertEquals(udp,bad.copy(selected=udp.id).pick())
+        assertEquals(tcp,bad.copy(selected=udp.id).pick(udp.id))
+        assertEquals(udp,bad.recordProxy(udp.id,230).pick())
+        assertEquals(tcp,old.copy(remember=false).pick())
+    }
+    @Test fun ipv4FallbackBlocksV6AndPreservesProxyDns() {
+        val node=parse(link).nodes.single()
+        val s=State(ipv6=true)
+        val root=org.json.JSONObject(config(node,s.copy(ipv6=false)))
+        assertEquals(1,root.getJSONArray("inbounds").getJSONObject(0).getJSONArray("address").length())
+        assertEquals("ipv4_only",root.getJSONObject("dns").getString("strategy"))
+        assertEquals("reject",root.getJSONObject("route").getJSONArray("rules").getJSONObject(1).getString("action"))
+        assertEquals("proxy",root.getJSONObject("route").getString("final"))
+        assertTrue(s.ipv6)
+    }
+    @Test fun reuseFallbackOnlyBrieflyOnSameNode() {
+        val s=State(ipv6=true).recordProxy("first",260,1000L)
+        assertEquals(1000L,s.cachedV4("first",1001L))
+        assertEquals(0L,s.cachedV4("other",1001L))
+        assertEquals(0L,s.cachedV4("first",1801000L))
+        assertEquals(0L,s.cachedV4("first",900L))
+        assertEquals(0L,s.copy(ipv6=false).cachedV4("first",1001L))
+        assertEquals(0L,s.recordProxy("first",-1).cachedV4("first",1001L))
+        assertEquals(0L,Vault.gson.fromJson("{}",State::class.java).cachedV4("first"))
+    }
+    @Test fun external() {
+        assertEquals("https://example.test/feed",unwrap("clash://install-config?url=https%3A%2F%2Fexample.test%2Ffeed"))
+        assertEquals("https://example.test/feed",unwrap("hiddify://import/https://example.test/feed"))
+    }
+}

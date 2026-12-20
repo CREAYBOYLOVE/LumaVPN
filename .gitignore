@@ -23,3 +23,23 @@ node_modules
 
 # the old WRT hash job committed the downloaded release tarball; never again
 /hiddify-core.tar.gz
+
+# Luma Android
+*.p12
+*.jks
+*.keystore
+*.dpapi
+*.apk
+*.aab
+*.log
+*.zip
+*.tar.gz
+*.aar
+.env
+.env.*
+local.properties
+key.properties
+.idea/
+.gradle/
+.kotlin/
+**/build/
