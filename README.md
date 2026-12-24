@@ -1,49 +1,56 @@
-<p align="center"><img src="artwork/Luma.svg" width="88" alt="轻连图标"></p>
+<p align="center"><img src="artwork/Luma.svg" alt="轻连" width="88"></p>
 
 <h1 align="center">轻连 · Luma VPN</h1>
 
-<p align="center">Android VPN 客户端 · 1.0.5 · Android 8.0 起</p>
+<p align="center">Android 8.0 起 · Kotlin 与 Jetpack Compose · Hiddify Core 5.9.15</p>
 
-<p align="center"><a href="https://github.com/CREAYBOYLOVE/LumaVPN/releases/tag/v1.0.5">下载正式 APK</a> · <a href="docs/GUIDE.md">使用指南</a> · <a href="docs/ORIGINS.md">项目出处</a> · <a href="docs/PRIVACY.md">隐私说明</a></p>
+轻连把导入订阅、选择节点和建立 VPN 放在手机上完成。无需注册、付费或 Root，没有广告，也不提供服务器或内置公共节点。使用前请准备自己的订阅或兼容配置。
 
-轻连把日常连接需要的操作放在一个页面。点右上角 **＋** 导入订阅，保留「自动优选」，再点电源按钮。首页会先显示隧道建立进度，等代理内的 HTTPS 检测通过后再显示「已连接」。
+## 下载 1.0.9
 
-轻连不提供网络服务或公共节点。请自备可使用的订阅或配置。应用无需注册、付费或 Root，无广告。
-
-> **项目出处**  
-> 轻连采用 [Hiddify Core v5.9.15](https://github.com/hiddify/hiddify-core/releases/tag/v5.9.15) 官方 Android 内核。网络协议与隧道处理来自 Hiddify 和 sing-box 社区。Android 客户端使用 Kotlin 与 Jetpack Compose 独立开发，包含界面、订阅管理、选线、系统 VPN 接入和网络诊断。  
-> 感谢 Hiddify、SagerNet、nekohasekai 及所有上游贡献者。轻连是独立维护的衍生项目，未获上游官方背书。[源码与变更说明](docs/ORIGINS.md) · [许可原文](LICENSE.md)
-
-## 如何开始
-
-1. **选择安装包。** 主流 64 位 ARM 手机选 `arm64-v8a`。不确定架构时选 `universal`。请从可信来源同时获取安装包和校验值。
-2. **导入配置。** 在手机浏览器里看到二维码时，可以先截图，再从「＋ → 从相册识别二维码」选择截图。相机、剪贴板、本地文件和手动添加也可用。
-3. **确认后连接。** 核对导入预览。第一次连接需允许 Android 创建 VPN。需要停止时，再点一次电源按钮，或使用常驻通知里的「断开」。
-
-## 四个页面
-
-| 页面 | 常用操作 |
+| 文件 | 适用场景 |
 | --- | --- |
-| 首页 | 连接或断开、切换线路、查看实时网速和本次累计流量 |
-| 节点 | 在当前订阅内自动优选，或手动固定、筛选、收藏及测速 |
-| 订阅 | 管理多个来源，按需刷新。服务商缺少流量或到期字段时显示「未提供」 |
-| 设置 | 调整分流、DNS、IPv6、订阅更新和隐私选项，运行网络诊断 |
+| [ARM64 正式版](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.9/LumaVPN-v1.0.9-arm64-v8a.apk) | 大多数近年的 64 位 ARM 安卓手机 |
+| [通用正式版](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.9/LumaVPN-v1.0.9-universal.apk) | 不确定手机架构时使用 |
+| [SHA-256 校验值](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.9/SHA256SUMS.txt) | 检查 APK 下载是否完整 |
 
-## 使用前需要了解
+从同签名旧版升级时，直接覆盖安装即可。卸载会清除本机订阅和密钥，换机前请先在「设置」中创建密码保护的备份。[查看发布页](https://github.com/CREAYBOYLOVE/LumaVPN/releases/tag/v1.0.9) · [更新记录](CHANGELOG.md)
 
-- 订阅地址和认证参数属于敏感信息。提交问题时请附版本号、复现步骤和脱敏结果，勿上传原始配置、二维码或节点列表。
-- 端口测速只反映 TCP 建连耗时。自动优选还会参考代理 HTTPS 的成功与失败记录。即使检测通过，个别网站也可能无法访问。
-- 这是个人使用的试用版本。移动数据切回 Wi-Fi 时可能短暂中断，具体限制见[测试记录](docs/TESTING.md)。
+## 第一次使用
+
+1. **导入。** 点首页右上角的「＋」，可以粘贴链接、扫码、识别相册截图、读取剪贴板、选择文件或手动添加。核对来源与有效节点数，确认后保存。
+2. **连接。** 保留「自动优选」或在「节点」中手动选择。点首页电源按钮，同意 Android 的 VPN 授权。隧道建立后还会进行 HTTPS 验证，请等到显示「已连接」。
+3. **管理。** 在「订阅」查看更新时间、流量与到期信息。服务商未返回的字段会显示「未提供」。更新遇到空配置、解析错误或数量异常时保留旧节点。
+4. **断开。** 再点一次电源按钮，或使用系统磁贴和通知。如果需要在隧道停止后继续禁止直连，请在 Android 系统 VPN 设置中启用始终开启和阻止非 VPN 连接。
+
+## 节点测速怎么看
+
+点「节点」右上角的表盘测试当前筛选范围，点某行右侧的结果可单独重测。最多四条线路并发。点叉号可取消，已完成的结果会保留。测试会消耗少量流量。
+
+| 显示 | 含义 |
+| --- | --- |
+| 毫秒数和时间 | 该代理上一次收到 HTTPS 204 响应的耗时和检测时间。包含建连、TLS 和响应，不计排队时间，也不代表下载带宽 |
+| 历史 | 超过 24 小时或旧版本无法确认来源的记录 |
+| 兼容 | 原配置未通过，AnyTLS 兼容重试通过了 HTTPS 检查 |
+| 未测速 | 当前还没有结果。请确认筛选条件或是否中途取消 |
+| 未通过 | 本次没有收到预期响应。可点「未通过」后再次测速，或切换网络对照 |
+| 检测异常 | 检测环境或配置启动失败，可单条重试并检查配置 |
+
+**1.0.9 的 AnyTLS 修复。** 部分订阅仅为 AnyTLS 填写了 `h3`，服务端可能因此拒绝 TLS 协商。轻连先按原参数测速，只有失败后才对符合条件的节点用默认 ALPN 再试一次。服务端名称、认证信息、证书校验与原始订阅保持不变。兼容结果通过后，连接可在 24 小时内优先复用。此处理不会改变 Hysteria2、TUIC 或其他协议的 ALPN。参见 [ALPN 协商规范](https://www.rfc-editor.org/rfc/rfc7301.html#section-3.2)。
+
+两种网络下都超时或拒绝连接时，请核对服务商状态、端口及线路限制。单次检测失败无法证明服务器永久不可用。检测成功也不能保证每个应用都能联网。
+
+## 来源与许可
+
+本仓库派生自 [Hiddify Core v5.9.15](https://github.com/hiddify/hiddify-core/tree/4e5a9a357003d0a995360586702fd24c53042e3f)，Android 客户端调用其官方 AAR，保留上游 Go 内核及 sing-box 网络实现。轻连独立开发了界面、订阅处理、Android VpnService 集成、加密存储、测速和诊断。[Hiddify App](https://github.com/hiddify/hiddify-app) 是架构参考。感谢 Hiddify 与 sing-box 社区。本项目独立维护，未获上游官方背书。
+
+使用和分发请遵守 [GPL v3 与上游附加条款](LICENSE.md)，包括署名、非商业使用、说明修改和相同许可等要求。[完整出处及版本](docs/ORIGINS.md) · [第三方组件](licenses/NOTICE.md) · [上游 README](https://github.com/CREAYBOYLOVE/LumaVPN/blob/codex/luma-android/README.upstream.md)
 
 ## 文档
 
-| 想了解什么 | 入口 |
-| --- | --- |
-| 怎样安装、导入、更新和排错 | [使用指南](docs/GUIDE.md) |
-| 本地保存了什么，哪些操作会联网 | [隐私说明](docs/PRIVACY.md) |
-| 哪些功能已验证，哪些仍待测试 | [验证范围与已知问题](docs/TESTING.md) |
-| 版本变化和升级注意事项 | [更新记录](CHANGELOG.md) |
-| 原项目、固定版本、分工与鸣谢 | [项目出处](docs/ORIGINS.md) · [第三方组件](licenses/NOTICE.md) |
-| 怎样从源码构建 Android 包 | [开发与构建](android/README.md) |
+- [安装、导入和常见问题](docs/GUIDE.md)
+- [隐私与联网说明](docs/PRIVACY.md)
+- [验证范围与已知问题](docs/TESTING.md)
+- [Android 工程、内核下载与构建](android/README.md)
 
-本项目沿用 [Hiddify Core 的 GPL v3 及上游附加条款](LICENSE.md)。请保留署名、来源、修改说明和相同许可，遵守非商业使用等要求。
+反馈问题时，请只提供应用版本、系统大版本、网络类型和脱敏后的现象。请勿公开订阅链接、节点、二维码、密钥、备份或原始日志。

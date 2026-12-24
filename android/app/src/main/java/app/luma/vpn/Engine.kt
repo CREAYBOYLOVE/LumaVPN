@@ -3,7 +3,6 @@ package app.luma.vpn
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities.*
-import android.net.VpnService
 import com.hiddify.core.libbox.*
 import com.hiddify.core.libbox.NetworkInterface as Net
 import java.net.NetworkInterface
@@ -12,14 +11,20 @@ import java.security.KeyStore
 import java.util.Base64
 import org.json.*
 
+fun dnsUri(value:String):URI {
+    val url=URI(if("://" in value) value else "udp://"+value)
+    require(url.scheme in listOf("https","tls","udp") && !url.host.isNullOrEmpty() && url.userInfo==null)
+    require((url.port==-1 || url.port in 1..65535) && !url.rawAuthority.endsWith(':'))
+    require(url.rawQuery==null && url.rawFragment==null && (url.scheme=="https" || url.path in listOf("","/")))
+    return url
+}
 fun config(n:Node,s:State,tun:Boolean?=true):String {
     val out=JSONObject(n.config).put("tag","proxy")
     val outs=JSONArray().put(obj("type" to "direct","tag" to "direct"))
     val root=obj("log" to obj("disabled" to true),"outbounds" to outs)
     if(n.type=="wireguard") root.put("endpoints",JSONArray().put(out)) else outs.put(out)
-    val url=URI(if("://" in s.dns) s.dns else "udp://"+s.dns)
-    val type=when(url.scheme) { "tls"->"tls";"https"->"https";"udp"->"udp";else->error("invalid DNS") }
-    require(!url.host.isNullOrEmpty())
+    val url=dnsUri(s.dns)
+    val type=url.scheme
     val dns=obj("type" to type,"tag" to "remote","server" to url.host.removeSurrounding("[","]"),"detour" to "proxy")
     if(url.port>0) dns.put("server_port",url.port)
     if(type=="https") dns.put("path",url.path.ifBlank {"/dns-query"})
@@ -47,12 +52,13 @@ fun strings(values:List<String>)=object:StringIterator {
     override fun hasNext()=it.hasNext()
     override fun next()=it.next()
 }
-abstract class AndroidPlatform:VpnService(),PlatformInterface,CommandServerHandler {
-    val cm by lazy {getSystemService(ConnectivityManager::class.java)}
+open class AndroidPlatform(val cm:ConnectivityManager):PlatformInterface,CommandServerHandler {
+    override fun openTun(options:TunOptions):Int=error("No tunnel for delay tests")
+    override fun serviceStop() {}
+    override fun serviceReload() {}
     @Volatile var underlying:Network?=null
     @Volatile private var listener:InterfaceUpdateListener?=null
     override fun autoDetectInterfaceControl(fd:Int) {
-        check(protect(fd))
         val network=underlying?:throw java.io.IOException("network unavailable")
         android.os.ParcelFileDescriptor.fromFd(fd).use { network.bindSocket(it.fileDescriptor) }
     }

@@ -27,14 +27,33 @@ import kotlinx.coroutines.*
 import java.text.SimpleDateFormat
 import java.util.*
 
-val blue=Color(0xFF3978F6)
-val mint=Color(0xFF20B486)
-val ink=Color(0xFF172033)
-val gray=Color(0xFF7B8496)
-val red=Color(0xFFEF5350)
-val wash=Color(0xFFF7F9FC)
-val line=Color(0xFFEDF0F5)
+val blue=Color(0xFF175DE5)
+val scarlet=Color(0xFFE61B40)
+val navy=Color(0xFF0A1F48)
+val mint=Color(0xFF0B987B)
+val ink=Color(0xFF0F2246)
+val gray=Color(0xFF74839C)
+val red=Color(0xFFE02A41)
+val wash=Color(0xFFF0F5FF)
+val line=Color(0xFFE1E9F6)
 val round=RoundedCornerShape(20.dp)
+private fun Modifier.suitHeader()=drawBehind {
+    val w=size.width
+    val h=size.height
+    drawRect(navy)
+    fun stripe(x:Float,tint:Color) {
+        drawPath(androidx.compose.ui.graphics.Path().apply {
+            moveTo(x,0f);lineTo(w,0f);lineTo(w,h);lineTo(x-h*.78f,h);close()
+        },tint)
+    }
+    stripe(w-h*2.05f,blue)
+    stripe(w-h*1.68f,Color(0xFF103E9C))
+    stripe(w-h*.97f,scarlet)
+    for(i in 0..6) for(j in 0..4) {
+        drawCircle(Color.White.copy(alpha=.16f),h*(.009f+i*.0014f),
+            androidx.compose.ui.geometry.Offset(w-h*(3.25f-i*.145f+j*.1f),h*(.15f+j*.18f)))
+    }
+}
 val neutral @Composable get()=MaterialTheme.colorScheme.surfaceVariant
 val english=compositionLocalOf {false}
 @Composable fun tr(c:String,e:String)=if(english.current) e else c
@@ -46,7 +65,12 @@ fun bytes(n:Long?):String {
     return (if(i==0) n.toString() else "%.1f".format(value))+" "+listOf("B","KB","MB","GB","TB")[i]
 }
 fun date(value:Long?)=value?.let {SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.getDefault()).format(Date(it))}?:"未提供"
-fun delayText(m:Measure?)=when(m?.ms) {null,0->"未测速";-1->"不可达";else->m.ms.toString()+" ms"}
+fun delayText(m:Measure?)=when(m?.ms) {null,0->"未测速";-1->"未通过";-2->"检测异常";else->m.ms.toString()+" ms"}
+fun testStamp(m:Measure,check:Measure?,fresh:Boolean=false):String {
+    val label=if(!fresh && (!m.recentTest() || m.ms!=-2 && (m.last!=check?.last || m.ms!=check.ms))) "历史 " else ""
+    val pattern=if(System.currentTimeMillis()-m.last in 0L..86399999L) "HH:mm:ss" else "MM-dd HH:mm"
+    return label+(if(m.autoAlpn) "兼容 " else "")+SimpleDateFormat(pattern,Locale.getDefault()).format(Date(m.last))
+}
 fun region(n:Node)=Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}").find(n.name)?.value?:""
 @Composable fun Small(text:String,color:Color=gray)=Text(text,color=color,fontSize=13.sp,lineHeight=19.sp)
 @Composable fun Head(text:String)=Text(text,fontWeight=FontWeight.SemiBold,fontSize=18.sp)
@@ -69,6 +93,7 @@ fun region(n:Node)=Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}").find(n.name)?.value?:""
 }
 @Composable fun Screen(a:MainActivity) {
     val data by a.luma.state.collectAsStateWithLifecycle()
+    val loadFailed by a.luma.loadFailed.collectAsStateWithLifecycle()
     val s=data?:State()
     val v by live.collectAsStateWithLifecycle()
     val note by a.luma.notice.collectAsStateWithLifecycle()
@@ -77,8 +102,8 @@ fun region(n:Node)=Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}").find(n.name)?.value?:""
     LaunchedEffect(note) { if(note.isNotEmpty()) {snackbar.showSnackbar(note);a.message("")} }
     LaunchedEffect(s.hours,s.wifi,s.profiles) {if(data!=null) schedule(a,s)}
     LaunchedEffect(s.hide) { if(s.hide) a.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else a.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
-    val colors=if(dark) darkColorScheme(primary=Color(0xFF88B1FF),surfaceVariant=Color(0xFF222B3B))
-        else lightColorScheme(primary=blue,surface=Color.White,background=Color.White,onBackground=ink,onSurface=ink,surfaceVariant=wash,outlineVariant=line,surfaceContainerLow=wash)
+    val colors=if(dark) darkColorScheme(primary=Color(0xFF99BEFF),secondary=scarlet,surface=navy,background=Color(0xFF061631),surfaceVariant=Color(0xFF142F56))
+        else lightColorScheme(primary=blue,secondary=scarlet,secondaryContainer=Color(0xFFDBE8FF),onSecondaryContainer=navy,surface=Color.White,background=Color.White,onBackground=ink,onSurface=ink,surfaceVariant=wash,outlineVariant=line,surfaceContainerLow=wash)
     CompositionLocalProvider(english provides s.english) {
         MaterialTheme(colorScheme=colors) {
             val titles=if(s.english) listOf("Home","Nodes","Profiles","Settings") else listOf("首页","节点","订阅","设置")
@@ -89,27 +114,29 @@ fun region(n:Node)=Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}").find(n.name)?.value?:""
                     NavigationBar(containerColor=colors.surface,tonalElevation=0.dp) {
                         titles.forEachIndexed {i,t->
                             NavigationBarItem(a.page==i,{a.page=i},icon={Icon(icons[i],null)},label={Text(t,fontSize=12.sp)},
-                                colors=NavigationBarItemDefaults.colors(selectedIconColor=blue,selectedTextColor=blue,indicatorColor=blue.copy(alpha=.09f),unselectedIconColor=gray,unselectedTextColor=gray))
+                                colors=NavigationBarItemDefaults.colors(selectedIconColor=Color.White,selectedTextColor=colors.primary,indicatorColor=scarlet,unselectedIconColor=gray,unselectedTextColor=gray))
                         }
                     }
                 }
             }) { padding->
                 Column(Modifier.padding(padding).fillMaxSize().widthIn(max=680.dp)) {
-                    Row(Modifier.fillMaxWidth().height(66.dp).padding(start=22.dp,end=12.dp),verticalAlignment=Alignment.CenterVertically) {
-                        if(a.page==0) {
-                            Image(painterResource(R.drawable.logo),null,Modifier.size(34.dp))
-                            Spacer(Modifier.width(10.dp))
-                        }
-                        Text(if(a.page==0) "Luma VPN" else titles[a.page],fontSize=if(a.page==0) 22.sp else 25.sp,fontWeight=FontWeight.Bold,letterSpacing=(-.5).sp,modifier=Modifier.weight(1f))
-                        if(a.page==2) Action(Icons.Outlined.Refresh,"更新全部"){refreshAll(a,s)}
-                        if(a.page!=3) Action(Icons.Outlined.Add,"添加订阅"){a.dialog="add"}
+                    Row(Modifier.fillMaxWidth().height(66.dp).suitHeader().padding(start=20.dp,end=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Image(painterResource(R.drawable.logo),null,Modifier.size(36.dp))
+                        Spacer(Modifier.width(11.dp))
+                        Text(if(a.page==0) "Luma VPN" else titles[a.page],color=Color.White,fontSize=22.sp,fontWeight=FontWeight.ExtraBold,letterSpacing=(-.5).sp,modifier=Modifier.weight(1f))
+                        if(a.page==2) Action(Icons.Outlined.Refresh,"更新全部",Color.White){refreshAll(a,s)}
+                        if(data!=null && a.page!=3) Action(Icons.Outlined.Add,"添加订阅",Color.White){a.dialog="add"}
                     }
                     Box(Modifier.fillMaxWidth().height(3.dp)) {if(a.busy) LinearProgressIndicator(Modifier.fillMaxWidth())}
-                    if(data==null) Box(Modifier.fillMaxSize(),Alignment.Center) {CircularProgressIndicator()}
+                    if(loadFailed) Column(Modifier.padding(24.dp)) {
+                        Text("无法读取本地配置，原文件已保留。请确认手机已解锁后重试。")
+                        TextButton({a.luma.load()}) {Text("重新读取")}
+                    }
+                    else if(data==null) Box(Modifier.fillMaxSize(),Alignment.Center) {CircularProgressIndicator()}
                     else when(a.page) {
                         0->Home(a,s,v)
                         1->Nodes(a,s,v)
-                        2->Profiles(a,s,v)
+                        2->Profiles(a,s)
                         3->Preferences(a,s,v)
                     }
                 }
@@ -126,16 +153,21 @@ fun region(n:Node)=Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}").find(n.name)?.value?:""
     val color=if(connected) mint else if(warn) red else blue
     val plain=s.mode==2 && !v.active
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val top=(maxHeight*.075f).coerceIn(10.dp,76.dp)
+        val top=((maxHeight-460.dp)*.13f).coerceIn(10.dp,54.dp)
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=22.dp),horizontalAlignment=Alignment.CenterHorizontally) {
             Spacer(Modifier.height(top))
-            Box(Modifier.size(192.dp).background(color.copy(alpha=.045f),CircleShape),Alignment.Center) {
-                Box(Modifier.size(170.dp).shadow(13.dp,CircleShape,ambientColor=color,spotColor=color)
-                    .background(MaterialTheme.colorScheme.surface,CircleShape).border(1.dp,color.copy(alpha=.15f),CircleShape)
+            Box(Modifier.fillMaxWidth().height(208.dp),Alignment.TopCenter) {
+                Box(Modifier.size(192.dp).shadow(14.dp,CircleShape,ambientColor=blue,spotColor=blue)
+                    .background(navy,CircleShape).border(5.dp,color,CircleShape)
                     .clip(CircleShape).clickable {a.connect()},Alignment.Center) {
-                    Icon(Icons.Outlined.PowerSettingsNew,"连接或断开",Modifier.size(74.dp),tint=color)
+                    Image(painterResource(R.drawable.logo),"连接或断开",Modifier.size(168.dp).clip(CircleShape))
                 }
-                if(spinning && s.motion) CircularProgressIndicator(Modifier.size(178.dp),color=color,strokeWidth=2.dp)
+                if(spinning && s.motion) CircularProgressIndicator(Modifier.size(192.dp),color=Color.White,strokeWidth=4.dp)
+                Box(Modifier.align(Alignment.BottomCenter).size(54.dp).shadow(4.dp,CircleShape)
+                    .background(color,CircleShape).border(3.dp,Color.White,CircleShape).clip(CircleShape)
+                    .clickable {a.connect()},Alignment.Center) {
+                    Icon(Icons.Outlined.PowerSettingsNew,null,Modifier.size(29.dp),tint=Color.White)
+                }
             }
             Spacer(Modifier.height(18.dp))
             val title=when {
@@ -154,6 +186,7 @@ fun region(n:Node)=Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}").find(n.name)?.value?:""
                 spinning->tr("点按电源取消","Tap power to cancel")
                 else->tr("未连接","Disconnected")
             })
+            if(connected && v.autoAlpn) Small(tr("AnyTLS 兼容连接 · 证书校验已保留","AnyTLS compatibility · certificate checks retained"))
             if(connected && v.ipv4Only) Small(tr("当前线路 IPv6 不通，已使用 VPN 内的 IPv4","IPv6 unavailable · IPv4 over VPN"))
             if(warn) Row {
                 TextButton({if(v.active) a.command(SWITCH) else a.connect()}) {Text("重试")}
@@ -167,7 +200,7 @@ fun region(n:Node)=Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}").find(n.name)?.value?:""
                         if(flag.isEmpty()) Icon(Icons.Outlined.Language,null,tint=blue) else Text(flag,fontSize=22.sp)
                     }
                     Title(n?.let(s::label)?:tr("尚未导入订阅","No profiles"),if(n==null) tr("导入链接或二维码","Import a link or QR code") else
-                        (if(s.selected.isBlank()) tr("自动优选","Automatic") else n.type.uppercase())+"  ·  "+delayText(s.stats[n.id]))
+                        (if(s.selected.isBlank()) tr("自动优选","Automatic") else n.type.uppercase())+"  ·  "+delayText(s.stats[n.id])+(s.stats[n.id]?.let {"  "+testStamp(it,s.checks[n.id])}?:""))
                     Icon(Icons.Outlined.ChevronRight,null,tint=gray)
                 }
             }
@@ -195,7 +228,7 @@ fun region(n:Node)=Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}").find(n.name)?.value?:""
             if(i==1) VerticalDivider(Modifier.height(36.dp),color=neutral)
             Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
-                    Icon(if(i==0) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward,null,Modifier.size(16.dp),tint=if(i==0) blue else mint)
+                    Icon(if(i==0) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward,null,Modifier.size(16.dp),tint=if(i==0) blue else scarlet)
                     Small(if(i==0) (if(totals) "累计下载" else tr("下载速度","Download")) else (if(totals) "累计上传" else tr("上传速度","Upload")))
                 }
                 val amount=remember(tick,totals,v){with(v.counters) {if(i==0) (if(totals) rx else down) else (if(totals) tx else up)}}

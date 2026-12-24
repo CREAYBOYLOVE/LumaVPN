@@ -97,6 +97,103 @@ class ProfilesTest {
         assertEquals(0L,s.recordProxy("first",-1).cachedV4("first",1001L))
         assertEquals(0L,Vault.gson.fromJson("{}",State::class.java).cachedV4("first"))
     }
+    @Test fun everyProtocolUsesIsolatedProxyRoutes() {
+        val nodes=parse("$link\nhy2://sample@example.test:443\ntuic://$id:sample@example.test:8443").nodes
+        assertEquals(3,nodes.size)
+        val root=org.json.JSONObject(testConfig(nodes,(21000..21005).toList()))
+        assertEquals(3,root.getJSONArray("outbounds").length())
+        val rules=root.getJSONObject("route").getJSONArray("rules")
+        for(i in 0..5) {
+            val input=root.getJSONArray("inbounds").getJSONObject(i)
+            assertEquals("127.0.0.1",input.getString("listen"))
+            assertEquals(443,input.getInt("override_port"))
+            assertEquals(input.getString("tag"),rules.getJSONObject(i).getString("inbound"))
+            assertEquals("path"+i/2,rules.getJSONObject(i).getString("outbound"))
+        }
+    }
+    @Test fun measurementsRemainSeparateFromSelection() {
+        val s=State(last="fixed").withTests(mapOf("node" to Measure(83,100)))
+        assertEquals("fixed",s.last)
+        assertTrue(s.recent.isEmpty())
+        val bad=s.withTests(mapOf("node" to Measure(-1,101)))
+        assertEquals(-1,bad.stats["node"]!!.ms)
+        assertEquals(-1,bad.withTests(s.stats).checks["node"]!!.ms)
+    }
+    @Test fun malformedLimitsDoNotWrap() {
+        val p=parse(link,info="upload=9223372036854775807; download=1; expire=9223372036854775807")
+        assertNull(p.used)
+        assertNull(p.expiry)
+    }
+    @Test fun invalidNumbersAreNotTruncated() {
+        for(port in listOf("3128.9","4294970424")) {
+            assertTrue(runCatching {parse("""{"type":"socks","server":"example.test","server_port":$port}""")}.isFailure)
+        }
+    }
+    @Test fun brokenIdentityAndTlsAreRejected() {
+        for(bad in listOf("vless://1-2-3-4-5@example.test:443",
+            "vmess://"+b64("""{"add":"example.test","port":"443","id":"$id","tls":"reality"}"""),
+            "proxies:\n  - {name: test, type: vless, server: example.test, port: 443, uuid: $id, tls: ture}"))
+            assertTrue(runCatching {parse(bad)}.isFailure)
+    }
+    @Test fun dnsRejectsIgnoredOrInvalidParameters() {
+        val n=parse(link).nodes.single()
+        for(bad in listOf("tls://example.test:99999","udp://example.test:0","tls://example.test/path","https://example.test/dns-query?foo=1"))
+            assertTrue(runCatching {config(n,State(dns=bad))}.isFailure)
+    }
+    @Test fun latestFaultDoesNotPromoteAnOldPass() {
+        val p=parse("$link\nsocks5://127.0.0.1:3129")
+        val (a,b)=p.nodes
+        val s=State().add(p).recordProxy(a.id,12).recordProxy(b.id,300)
+        val failed=s.withTests(mapOf(a.id to Measure().record(-2)))
+        assertEquals(b,failed.pick())
+        assertEquals(12,failed.checks[a.id]?.ms)
+        assertEquals(a,failed.copy(selected=a.id).pick())
+        assertEquals(a,failed.recordProxy(a.id,15).pick())
+    }
+    @Test fun expiredHistoryIsMarked() {
+        val old=Measure(30,System.currentTimeMillis()-86400000L)
+        assertTrue(testStamp(old,old).startsWith("历史"))
+    }
+    @Test fun pausedProfileLosesItsFixedSelection() {
+        val p=parse(link)
+        val other=parse("socks5://127.0.0.1:3129")
+        val s=State().add(p).add(other).copy(selected=p.nodes.single().id)
+        for(delete in listOf(true,false)) {
+            val next=s.editProfile(p.id,delete)
+            assertEquals("",next.selected)
+            assertEquals(other.id,next.group)
+            assertEquals(other.nodes.single(),next.pick())
+            assertEquals(s.selected,s.editProfile(other.id,delete).selected)
+        }
+    }
+    @Test fun anyTlsCompatibilityChangesOnlyTheSingleH3Hint() {
+        val n=parse("anytls://sample@example.test:443?sni=example.test&alpn=h3").nodes.single()
+        val alt=requireNotNull(n.autoAlpnVariant())
+        assertEquals(n.id,alt.id)
+        assertEquals(n.link,alt.link)
+        val original=org.json.JSONObject(n.config)
+        val tls=original.getJSONObject("tls")
+        assertEquals("h3",tls.getJSONArray("alpn").getString(0))
+        tls.remove("alpn")
+        assertEquals(original.toString(),org.json.JSONObject(alt.config).toString())
+        assertNull(alt.autoAlpnVariant())
+        assertFalse(org.json.JSONObject(alt.config).getJSONObject("tls").optBoolean("insecure"))
+        for(raw in listOf("anytls://sample@example.test:443?alpn=h3,h2",
+            "anytls://sample@example.test:443?alpn=h2","hy2://sample@example.test:443?alpn=h3",
+            "tuic://$id:sample@example.test:443?alpn=h3","trojan://sample@example.test:443?alpn=h3"))
+            assertNull(parse(raw).nodes.single().autoAlpnVariant())
+    }
+    @Test fun rememberOnlyFreshVerifiedAnyTlsFallback() {
+        val n=parse("anytls://sample@example.test:443?alpn=h3").nodes.single()
+        val m=Measure().record(120).copy(autoAlpn=true)
+        val saved=State().withTests(mapOf(n.id to m))
+        assertTrue(saved.useAutoAlpn(n))
+        assertFalse(saved.recordProxy(n.id,-1).useAutoAlpn(n))
+        assertFalse(saved.recordProxy(n.id,97).useAutoAlpn(n))
+        assertFalse(saved.withTests(mapOf(n.id to m.copy(ms=-2))).useAutoAlpn(n))
+        assertFalse(State().withTests(mapOf(n.id to m.copy(last=m.last-86400000))).useAutoAlpn(n))
+        assertFalse(Vault.gson.fromJson("""{"ms":100}""",Measure::class.java).autoAlpn)
+    }
     @Test fun external() {
         assertEquals("https://example.test/feed",unwrap("clash://install-config?url=https%3A%2F%2Fexample.test%2Ffeed"))
         assertEquals("https://example.test/feed",unwrap("hiddify://import/https://example.test/feed"))

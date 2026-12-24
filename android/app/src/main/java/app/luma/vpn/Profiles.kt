@@ -38,6 +38,17 @@ fun unwrap(text: String): String {
     }
 }
 data class Node(val id:String,val name:String,val type:String,val host:String,val port:Int,val config:String,val link:String="")
+// Some subscriptions put a QUIC-only ALPN list on AnyTLS/TCP. Keep the
+// original for the first attempt; never change the saved config or trust policy.
+fun Node.autoAlpnVariant():Node? {
+    if(type!="anytls") return null
+    val root=JSONObject(config)
+    val tls=root.optJSONObject("tls")?:return null
+    val protocols=tls.optJSONArray("alpn")?:return null
+    if(protocols.length()!=1 || protocols.optString(0)!="h3" || tls.has("reality") || tls.has("ech")) return null
+    tls.remove("alpn")
+    return copy(config=root.toString())
+}
 data class Profile(val name:String, val url:String, val nodes:List<Node>, val format:String,
     val failed:Int=0,val duplicates:Int=0,val used:Long?=null,val total:Long?=null,val expiry:Long?=null,
     val id:String=UUID.randomUUID().toString(),val updated:Long=System.currentTimeMillis(),val paused:Boolean=false,val error:String="") {
@@ -68,10 +79,13 @@ private fun node(o:JSONObject,link:String):Node {
     val type=o.getString("type")
     val server=if(type=="wireguard") o.getJSONArray("peers").getJSONObject(0) else o
     val host=server.getString(if(type=="wireguard") "address" else "server").removeSurrounding("[","]")
-    val port=server.getInt(if(type=="wireguard") "port" else "server_port")
+    val port=server.get(if(type=="wireguard") "port" else "server_port").toString().toInt()
     require(port in 1..65535 && host.isNotBlank() && host.none { it.isWhitespace() || it in "/@#?" })
     when(type) {
-        "vless","vmess","tuic" -> UUID.fromString(o.getString("uuid"))
+        "vless","vmess","tuic" -> {
+            val id=o.getString("uuid")
+            require(UUID.fromString(id).toString().equals(id,true))
+        }
         "shadowsocks" -> require(o.getString("method").isNotBlank())
         "ssh" -> require(o.has("host_key") && o.has("user"))
         "wireguard" -> require(o.has("private_key") && server.has("public_key"))
@@ -153,9 +167,10 @@ private fun share(s:String):JSONObject {
     if(type=="vmess" && '@' !in body) {
         val v=JSONObject(un64(body))
         require(v.optString("allowInsecure") !in listOf("1","true") && v.optString("type") in listOf("","none"))
-        val o=obj("tag" to v.optString("ps"),"type" to type,"server" to v.getString("add"),"server_port" to v.getInt("port"),
+        val o=obj("tag" to v.optString("ps"),"type" to type,"server" to v.getString("add"),"server_port" to v.get("port").toString().toInt(),
             "uuid" to v.getString("id"),"security" to v.optString("scy","auto"),"alter_id" to v.optInt("aid"))
         transport(o,v.optString("net"),v.optString("path"),v.optString("host"),v.optString("path"))
+        require(v.optString("tls") in listOf("","none","tls"))
         if(v.optString("tls")=="tls") tls(o,v.optString("sni").ifEmpty { v.optString("host") },v.optString("alpn"),v.optString("fp"),null,null)
         return o
     }
@@ -217,6 +232,8 @@ private fun clash(m:Map<*,*>):JSONObject {
         "hysteria" -> o.put("auth_str",v("auth-str")).put("up",v("up")).put("down",v("down"))
         "wireguard" -> return wire(o,v("private-key")!!,v("public-key")!!,listOfNotNull(v("ip")?.let{if('/' in it) it else "$it/32"},v("ipv6")?.let{if('/' in it) it else "$it/128"}),v("pre-shared-key"),v("mtu")?.toInt(),(m["reserved"] as? List<*>)?.joinToString(","))
     }
+    require(v("tls") in listOf(null,"true","false"))
+    if(m.containsKey("reality-opts")) require(v("tls")=="true" && !sub("reality-opts")?.get("public-key")?.toString().isNullOrBlank())
     val ws=sub("ws-opts")
     transport(o,v("network"),ws?.get("path")?.toString()?:sub("h2-opts")?.get("path")?.toString(),
         (ws?.get("headers") as? Map<*,*>)?.get("Host")?.toString(),sub("grpc-opts")?.get("grpc-service-name")?.toString())
@@ -279,5 +296,5 @@ fun parse(raw:String,url:String="",name:String="",info:String="",validate:(Node)
     checkInput(nodes.isNotEmpty(),"没有有效节点，请检查协议、证书验证、参数或订阅是否过期")
     val meta=info.split(';').associate { it.substringBefore('=').trim().lowercase() to it.substringAfter('=').trim().toLongOrNull()?.takeIf { n->n>=0 } }
     return Profile(name.ifBlank { if(url.isBlank()) nodes.values.first().name else URI(url).host }.take(100),url,nodes.values.toList(),prefix+format,bad,dup,
-        meta["upload"]?.let { u->meta["download"]?.plus(u) },meta["total"],meta["expire"]?.takeIf{it>0}?.times(1000))
+        meta["upload"]?.let { u->meta["download"]?.takeIf { it<=Long.MAX_VALUE-u }?.plus(u) },meta["total"],meta["expire"]?.takeIf{it in 1..Long.MAX_VALUE/1000}?.times(1000))
 }

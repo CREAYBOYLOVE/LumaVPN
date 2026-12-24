@@ -18,6 +18,7 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.multi.qrcode.QRCodeMultiReader
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
 import net.lingala.zip4j.io.inputstream.ZipInputStream
 import net.lingala.zip4j.io.outputstream.ZipOutputStream
 import net.lingala.zip4j.model.ZipParameters
@@ -26,6 +27,7 @@ import java.io.*
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity:ComponentActivity() {
+    val latency=Latency(this)
     var page by mutableIntStateOf(0)
     var dialog by mutableStateOf("")
     var pending by mutableStateOf<Profile?>(null)
@@ -56,8 +58,12 @@ class MainActivity:ComponentActivity() {
     private fun dispatch(i:Intent,cold:Boolean) {
         when(i.action) {
             Intent.ACTION_SEND,Intent.ACTION_VIEW -> {
-                val uri=if(i.action==Intent.ACTION_VIEW) i.data else i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
-                val text=i.getStringExtra(Intent.EXTRA_TEXT)
+                val uri:Uri?
+                val text:String?
+                try {
+                    uri=if(i.action==Intent.ACTION_VIEW) i.data else i.getParcelableExtra<Parcelable>(Intent.EXTRA_STREAM) as? Uri
+                    text=i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+                } catch(_:RuntimeException) {message("无法读取分享内容");return}
                 when {
                     uri?.scheme=="content"->readUri(uri,i.type?.startsWith("image/")==true)
                     uri!=null->offer(uri.toString())
@@ -70,7 +76,7 @@ class MainActivity:ComponentActivity() {
             "add"->dialog="add"
             START->dialog="connect"
             Intent.ACTION_MAIN->if(cold && i.categories?.contains(Intent.CATEGORY_LAUNCHER)==true) lifecycleScope.launch {
-                val s=luma.store.data.first()
+                val s=luma.state.filterNotNull().first()
                 if(s.launch && !s.manualStop && s.current()!=null && !live.value.active && s.mode!=2) connect()
             }
         }
@@ -105,7 +111,7 @@ class MainActivity:ComponentActivity() {
     }
     fun task(block:suspend ()->Unit)=task({},block)
     private fun <T> task(done:(T)->Unit,block:suspend ()->T) {
-        if(busy) return
+        if(busy) {message("请等待当前任务完成");return}
         busy=true
         lifecycleScope.launch {
             val result=try {withContext(Dispatchers.IO){block()}}
@@ -118,16 +124,18 @@ class MainActivity:ComponentActivity() {
     fun offer(raw:String,edit:Profile?=null) {
         runCatching {
             checkInput(raw.length<=LIMIT,"配置过大")
-            input=unwrap(raw)
-            checkInput(input.isNotBlank(),"内容为空")
-            target=edit
-            if(isWeb(input)) {
-                val uri=java.net.URI(input)
+            val value=unwrap(raw)
+            checkInput(value.isNotBlank(),"内容为空")
+            if(isWeb(value)) {
+                val uri=java.net.URI(value)
                 checkInput(!uri.host.isNullOrBlank() && uri.userInfo==null,"无效订阅地址")
+                input=value
+                target=edit
                 dialog="fetch"
             } else {
                 checkInput(edit==null,"请输入有效的订阅 URL")
-                import(input)
+                target=null
+                import(value)
             }
         }.onFailure {message(it.hint())}
     }
@@ -183,6 +191,7 @@ class MainActivity:ComponentActivity() {
     private fun clearPassword(){password.fill(' ');password=charArrayOf()}
     private fun backup(uri:Uri,read:Boolean)=task {
         try {
+            checkInput(password.size>=10,"请重新输入备份密码")
             if(read) {
                 val data=ZipInputStream(contentResolver.openInputStream(uri),password).use {z->
                     checkInput(z.nextEntry?.isEncrypted==true,"请选择加密备份")
@@ -190,7 +199,10 @@ class MainActivity:ComponentActivity() {
                     checkInput(z.nextEntry==null,"备份格式错误")
                     Vault.gson.fromJson(raw,State::class.java)
                 }
+                checkInput(data.profiles.distinctBy {it.id}.size==data.profiles.size,"备份含重复订阅")
                 data.profiles.forEach {p->
+                    checkInput(p.id.isNotBlank() && p.name.isNotBlank() && p.nodes.isNotEmpty() &&
+                        p.nodes.distinctBy {it.id}.size==p.nodes.size,"备份内容不完整或节点重复")
                     checkInput(p.url.isEmpty() || isWeb(p.url),"无效备份")
                     p.nodes.forEach {n->
                         val restored=parse(n.config,validate=luma::validate).nodes.single()
@@ -211,7 +223,8 @@ class MainActivity:ComponentActivity() {
                 }
                 message("加密备份已保存")
             }
-        } catch(_:Exception) {message("备份操作失败，请检查密码和文件")} finally {clearPassword()}
+        } catch(e:InputError) {message(e.hint())}
+        catch(_:Exception) {message("备份操作失败，请检查密码和文件")} finally {clearPassword()}
     }
 }
 fun qr(source:LuminanceSource):List<String> =runCatching {

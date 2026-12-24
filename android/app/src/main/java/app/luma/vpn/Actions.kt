@@ -59,7 +59,11 @@ class Tile:TileService() {
         else {
             val i=Intent(this,QuickActivity::class.java).setAction(START).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if(Build.VERSION.SDK_INT>=34) startActivityAndCollapse(PendingIntent.getActivity(this,5,i,PendingIntent.FLAG_IMMUTABLE))
-            else startActivityAndCollapse(i)
+            else {
+                // PendingIntent overload only exists on API 34 and later.
+                @Suppress("DEPRECATION","StartActivityAndCollapseDeprecated")
+                startActivityAndCollapse(i)
+            }
         }
     }
 }
@@ -71,7 +75,8 @@ class Boot:BroadcastReceiver() {
             try {
                 val s=c.luma.store.data.first()
                 if(s.boot && !s.manualStop && s.mode!=2 && s.current()!=null && VpnService.prepare(c)==null) c.command(START)
-            } finally { work.finish() }
+            } catch(_:Exception) {c.luma.notice.value="无法读取开机连接设置"}
+            finally { work.finish() }
         }
     }
 }
@@ -102,7 +107,9 @@ class RefreshJob:JobService() {
                         .setContentIntent(PendingIntent.getActivity(this@RefreshJob,6,Intent(this@RefreshJob,MainActivity::class.java).setAction("profiles"),PendingIntent.FLAG_IMMUTABLE))
                         .setAutoCancel(true).build())
                 }
-            } finally {jobFinished(params,false)}
+            } catch(e:CancellationException) {throw e}
+            catch(_:Exception) {luma.notice.value="后台更新失败，请打开订阅页检查"}
+            finally {if(isActive) jobFinished(params,false)}
         }
         return true
     }

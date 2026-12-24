@@ -1,14 +1,14 @@
 # 安装与使用
 
-[项目首页](../README.md) · [下载 1.0.5](https://github.com/CREAYBOYLOVE/LumaVPN/releases/tag/v1.0.5) · [已知问题](TESTING.md)
+[项目首页](../README.md) · [下载 1.0.9](https://github.com/CREAYBOYLOVE/LumaVPN/releases/tag/v1.0.9) · [已知问题](TESTING.md)
 
 ## 选择安装包
 
 | 下载项 | 适用场景 |
 | --- | --- |
-| [ARM64 正式版](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.5/LumaVPN-v1.0.5-arm64-v8a.apk) | 主流 64 位 ARM 手机优先选，约 52.5 MiB |
-| [通用正式版](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.5/LumaVPN-v1.0.5-universal.apk) | 不确定架构时选择。含 ARM64、ARM32、x86、x86_64，约 177.9 MiB |
-| [SHA256SUMS.txt](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.5/SHA256SUMS.txt) | 对照文件名和摘要检查下载是否完整 |
+| [ARM64 正式版](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.9/LumaVPN-v1.0.9-arm64-v8a.apk) | 主流 64 位 ARM 手机优先选，约 52.5 MiB |
+| [通用正式版](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.9/LumaVPN-v1.0.9-universal.apk) | 不确定架构时选择。含 ARM64、ARM32、x86、x86_64，约 177.9 MiB |
+| [SHA256SUMS.txt](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.9/SHA256SUMS.txt) | 对照文件名和摘要检查下载是否完整 |
 
 安装前确认来源和包名 `app.luma.vpn`。已有同签名版本可以直接覆盖安装。若系统提示签名不一致，请停止安装并核对来源。卸载会移除本地数据和加密密钥。
 
@@ -34,7 +34,9 @@
 3. 如需固定线路，在「节点」点选具体条目，长按可查看详情和设置别名。若不希望故障时自动换线，请在设置中关闭「故障时切换节点」。
 4. 再点一次电源即可停止，也可在常驻通知里断开。主动断开后，手动连接一次可恢复之前设置的自动连接行为。
 
-批量测速最多五个并发，只检测 TCP 端口。它无法验证认证信息和出口质量。UDP 专用线路需要连接验证。自动优选在当前订阅内参考代理访问结果、失败次数、延迟和波动等因素。
+「兼容」表示仅指定 h3 的 AnyTLS 节点经默认 ALPN 重试后通过。原始订阅保留，手动重测从原配置开始。兼容重试可能延长检测时间。暂停或删除当前订阅，或更新移除正在使用的节点，会停止 VPN，请重新选择。
+
+点右上角表盘检测当前筛选范围，最多四条线路同时检测。每个节点通过对应代理访问 HTTPS 204 检测站点。点延迟数字可以重测单条，点叉号会取消未完成的检测。测试通过只说明这次请求成功。自动优选在当前订阅内参考代理访问结果、失败次数、延迟和波动等因素。
 
 ## 订阅更新
 

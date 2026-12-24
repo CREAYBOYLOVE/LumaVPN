@@ -68,7 +68,7 @@ import java.util.*
         Entry(Icons.Outlined.Restore,tr("合并恢复","Restore")){a.dialog="restore"}
         section(tr("帮助与关于","Help"))
         Entry(Icons.Outlined.NetworkCheck,tr("网络诊断","Diagnostics")){a.dialog="diagnose"}
-        Entry(Icons.Outlined.Info,tr("使用说明与开源许可","Help & licenses"),"Luma VPN  1.0.5   ·   Hiddify Core 5.9.15"){a.dialog="help"}
+        Entry(Icons.Outlined.Info,tr("使用说明与开源许可","Help & licenses"),"Luma VPN  "+BuildConfig.VERSION_NAME+"   ·   Hiddify Core 5.9.15"){a.dialog="help"}
         Spacer(Modifier.height(20.dp))
     }
 }
@@ -127,7 +127,7 @@ val splits=listOf("所有应用","仅选中应用","排除选中应用")
                     if(runCatching {net.getAllByName(endpoint.host).isNotEmpty()}.getOrDefault(false)) "通过" else "失败"
                 val dns=runCatching {(vpn?:cm.physical())?.getByName("cp.cloudflare.com")!=null}.getOrDefault(false)
                 val ms=if(v.active) probe(vpn) else -1
-                listOf("Luma 1.0.5 · Android "+Build.VERSION.SDK_INT,"基础网络 "+if(cm.physical()!=null) "可用" else "不可用",
+                listOf("Luma "+BuildConfig.VERSION_NAME+" · Android "+Build.VERSION.SDK_INT,"基础网络 "+if(cm.physical()!=null) "可用" else "不可用",
                     "接入网络 "+transport,"节点解析 "+resolved,"协议 "+(endpoint?.type?:"无"),
                     "DNS "+if(dns) "可解析" else "失败","服务 "+v.phase.title,"内核 "+if(v.node!=null) "已启动" else "未运行",
                     "VPN 接口 "+if(vpn!=null) "存在" else "未找到","代理 HTTPS "+if(ms>0) "$ms ms" else if(v.active) "不可用" else "未连接",

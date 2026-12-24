@@ -1,54 +1,31 @@
-# 构建轻连 Android 客户端
+# 轻连 · Luma VPN for Android
 
-[项目首页](../README.md) · [上游来源](../docs/ORIGINS.md) · [验证范围](../docs/TESTING.md)
+This Android client is based on [Hiddify Core v5.9.15](https://github.com/hiddify/hiddify-core/tree/v5.9.15) at 4e5a9a357003d0a995360586702fd24c53042e3f. Credit to Hiddify, the sing-box maintainers and their contributors. This independent personal project has no upstream endorsement. See the [original license](https://github.com/hiddify/hiddify-core/blob/v5.9.15/LICENSE.md) and ../LICENSE.md for GPL v3 and the upstream additional conditions, including non-commercial use, attribution and share-alike. The new Android source is provided on the same terms.
 
-## 工程入口
+轻连 1.0.9 使用官方 hiddify-lib-android.tar.gz 内的 AAR。新增 Kotlin、Compose 界面、VpnService 平台适配、加密 DataStore、订阅解析、快捷操作和测试。没有修改 Go 内核。未复制 Hiddify App 的 Flutter 客户端。完整交付包含 AAR，Git 开发分支不追踪该二进制文件。
 
-在 Android Studio 中打开本目录 `android/`。使用 JDK 17、Android SDK 36、Build Tools 36。工程自带 Gradle 8.13 Wrapper，使用 Android Gradle Plugin 8.13.0、Kotlin 2.2.10 和 Jetpack Compose。
+## 1.0.9 · AnyTLS 兼容重试
 
-客户端直接调用 Hiddify Core 发布的 Android AAR。构建客户端无需 Flutter、Go 或 NDK。上游 Go 工程与客户端有各自的构建流程。
+部分订阅仅为 AnyTLS 指定 h3，服务端可能拒绝这组 ALPN 参数。节点测速先使用原配置。只有原请求未通过且 ALPN 列表仅含 h3，才会用临时副本移除此项限制再试一次。不会改写订阅、分享链接、服务端名称或证书校验。带 REALITY、ECH 的配置以及其他协议不参与此兼容逻辑。
 
-## 从源码运行
+兼容请求也必须通过 HTTPS 204 检查。通过后显示「兼容」，24 小时内可优先使用该方式连接。连接验证失败且底层网络可用时，同一节点可切换配置再验证一次。失败仍按原有策略处理。手动测速会重新从原参数开始。兼容重试会增加部分失败线路的等待时间和流量。
 
-设置 `JAVA_HOME` 和 `ANDROID_HOME`，首次构建允许访问 GitHub、Google Maven 和 Maven Central。在本目录执行以下 PowerShell 命令。
+## 1.0.8 · 稳定性修复
 
-```powershell
-./Get-Core.ps1
-./gradlew.bat testDebugUnitTest assembleDebug
-```
+检测异常会暂时降低自动优选权重，保留上一次有效的 HTTPS 记录。节点和订阅统计只计入最近 24 小时内最新一次有效的 HTTPS 检测，超过时限或旧版来源不明的结果标为历史。已连接时，周期联网验证成功会更新当前节点的检测时间与延迟。其他节点仍按需测速。
 
-[Get-Core.ps1](Get-Core.ps1) 从上游 v5.9.15 获取压缩包并校验两层摘要。若已有校验过的 AAR，放在 `app/libs/hiddify-core.aar` 即可。校验失败时停止构建，先核对来源和版本。
+订阅下载完成后重新核对旧配置和目标地址。已删除或已变更的订阅不会被旧任务覆盖。若当前订阅被暂停、删除或当前节点被更新移除，服务会停止并提示重新选择，避免自动使用其他服务商。需要断开后仍阻止直连时，请事先在 Android 系统设置中开启始终开启的 VPN 和阻止非 VPN 连接。
 
-- AAR 的 SHA-256 为 `eb965894552631c3c4102ee5a732b61f7fe8ee19f511bd682ab09f063ee75460`。
-- macOS 或 Linux 可通过 `pwsh ./Get-Core.ps1` 获取 AAR，再运行 `sh gradlew testDebugUnitTest assembleDebug`。
-- Debug 包名为 `app.luma.vpn.debug`，与正式版存储分离。APK 生成在 `app/build/outputs/apk/`。
+## 1.0.7 · 红蓝蛛网主题
 
-## 自动化测试
+首页、图标、导航和列表采用红蓝配色。节点页右上角对筛选结果进行 HTTPS 实测，点单行的延迟可以重测。应用按节点去重，最多同时检测四条线路，逐条显示结果。点叉号取消，已完成的结果会保留。切换页面不会终止测速，关闭活动会取消未完成部分。
 
-JVM 用例位于 [ProfilesTest.kt](app/src/test/java/app/luma/vpn/ProfilesTest.kt)。[EngineTest.kt](app/src/androidTest/java/app/luma/vpn/EngineTest.kt) 会读写 Debug 数据库。仅连接隔离测试设备或模拟器后再执行以下命令。
+测试通过 Hiddify Core 的独立出站发起，使用本机回环上的固定目标转发，未创建额外 VPN 或开放通用代理。请求经过各自的代理访问 cp.cloudflare.com 或 www.google.com 的 HTTPS 204 检测地址。每个目标限时五秒，第一个成功即停止。毫秒数是成功请求耗时，包含连接、TLS 和响应，不含排队和内核启动。检测不会连续在后台循环耗电。
 
-```powershell
-./gradlew.bat connectedDebugAndroidTest
-```
+“未测速”表示还没有记录，“未通过”表示本轮没有拿到有效的 HTTPS 204，可能受节点、网络、认证或检测站点影响。“检测异常”表示检测环境或配置启动失败。旧版未区分来源的记录显示“历史”。测速成功只反映本次代理链路，不保证完整 VPN 路由、DNS 和所有网站都可用。
 
-测试使用本地回环地址或保留测试域名。样本只用于验证程序，不是可用代理服务。
+## Build
 
-## 构建自己的签名版本
+Use JDK 17, Android SDK 36 and the Gradle 8.13 wrapper from this directory. Set ANDROID_HOME, JAVA_HOME and PATH. Run `./gradlew testDebugUnitTest assembleDebug`. For signed release set LUMA_STORE to an absolute keystore path with alias luma, LUMA_PASSWORD to its password, then run `./gradlew assembleRelease`. Do not commit private credentials. Use a disposable emulator with notification and system VPN consent granted to the debug app for the service tests in `./gradlew connectedDebugAndroidTest`.
 
-在本机或 CI 密钥管理中配置 `LUMA_STORE` 为密钥库路径、`LUMA_PASSWORD` 为密钥库和密钥的密码，别名为 `luma`。随后运行 `./gradlew.bat assembleRelease`。未提供签名配置时不能将未签名构建直接作为正式包安装。
-
-独立签名无法覆盖轻连发布页中的安装包。自行维护分支时请使用独立包名，并妥善保存签名材料。不要上传密钥、凭据、订阅、个人日志或本地路径配置。
-
-## 按功能找代码
-
-以下文件位于 [app/src/main/java/app/luma/vpn](app/src/main/java/app/luma/vpn)。
-
-| 文件 | 职责 |
-| --- | --- |
-| MainActivity.kt、Sheets.kt | 权限、导入、系统选择器、扫码和备份 |
-| Screen.kt、Lists.kt、SettingsPage.kt | 首页、节点、订阅和设置 |
-| Profiles.kt、Store.kt | 配置转换、去重、异常更新保护、评分和加密存储 |
-| Engine.kt、Tunnel.kt | 内核配置、Android 平台绑定、VPN 服务、联网检测和恢复 |
-| Actions.kt | 磁贴、快捷方式、桌面小组件和后台更新 |
-
-升级内核前核对 [Hiddify Core 发行页](https://github.com/hiddify/hiddify-core/releases)、子模块和许可。同步下载地址、摘要与版本说明，再回归导入、连接、切换和隐私相关行为。
+If using the Git checkout, restore the official core binary with `pwsh ./Get-Core.ps1`. Verify the AAR SHA-256 EB965894552631C3C4102EE5A732B61F7FE8EE19F511BD682AB09F063EE75460. No server or personal subscription is included.

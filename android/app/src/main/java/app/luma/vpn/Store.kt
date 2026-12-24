@@ -22,7 +22,8 @@ import javax.crypto.*
 import javax.crypto.spec.GCMParameterSpec
 import kotlin.math.abs
 
-data class Measure(val ms:Int=0,val last:Long=0,val reliability:Double=.75,val jitter:Int=0,val failures:Int=0,val ipv4At:Long=0) {
+data class Measure(val ms:Int=0,val last:Long=0,val reliability:Double=.75,val jitter:Int=0,val failures:Int=0,val ipv4At:Long=0,val autoAlpn:Boolean=false) {
+    fun recentTest(limit:Long=86400000L)=System.currentTimeMillis()-last in 0L until limit
     fun record(n:Int) = Measure(n,System.currentTimeMillis(),reliability*.7+if(n>0).3 else 0.0,
         if(n>0 && ms>0) (jitter+abs(n-ms))/2 else jitter, if(n>0) 0 else (failures+1).coerceAtMost(6))
 }
@@ -41,17 +42,24 @@ data class State(val profiles:List<Profile> = emptyList(),val group:String="",va
         val time=checks[id]?.ipv4At?:0L
         return if(ipv6 && time>0 && now-time in 0L until 1800000L) time else 0L
     }
-    fun recordProxy(id:String,ms:Int,ipv4At:Long=0):State {
-        val m=(checks[id]?:Measure()).record(ms).copy(ipv4At=ipv4At)
+    fun useAutoAlpn(n:Node)=n.type=="anytls" && latestCheck(n.id)?.let {it.ms>0 && it.autoAlpn}==true
+    fun recordProxy(id:String,ms:Int,ipv4At:Long=0,autoAlpn:Boolean=false):State {
+        val m=(checks[id]?:Measure()).record(ms).copy(ipv4At=ipv4At,autoAlpn=ms>0 && autoAlpn)
         val next=copy(checks=checks+(id to m),stats=stats+(id to m))
         return if(ms>0) next.copy(last=id,recent=(listOf(id)+recent).distinct().take(30)) else next
     }
+    fun withTests(results:Map<String,Measure>):State {
+        val fresh=results.filter { (id,m)->m.last>=(stats[id]?.last?:0) }
+        return copy(stats=stats+fresh,checks=checks+fresh.filterValues {it.ms>0 || it.ms==-1})
+    }
+    fun latestCheck(id:String)=checks[id]?.takeIf {it.last==stats[id]?.last && it.ms==stats[id]?.ms && it.recentTest()}
     fun rank(n:Node):Double {
-        val verified=checks[n.id]?.takeIf {System.currentTimeMillis()-it.last<86400000}
+        val verified=checks[n.id]?.takeIf {it.recentTest() && stats[n.id]?.ms!=-2}
         val m=verified?:stats[n.id]?:Measure()
-        val fresh=System.currentTimeMillis()-m.last < 3600000
+        val fresh=m.recentTest(3600000)
         val cost=if(fresh && m.ms>0) m.ms else 400
         val priority=when {
+            m.ms==-2 && fresh -> 1500
             verified!=null && verified.ms<0 && fresh -> 10000
             verified!=null && verified.ms>0 -> -3000
             checks[n.id]==null && remember && last==n.id && m.ms>=0 -> -2000
@@ -63,6 +71,13 @@ data class State(val profiles:List<Profile> = emptyList(),val group:String="",va
     fun pick(skip:String=""):Node? {
         val list=current()?.nodes?:return null
         return list.firstOrNull { it.id==selected && it.id!=skip } ?: list.filter {it.id!=skip}.minByOrNull(::rank)
+    }
+    fun editProfile(id:String,delete:Boolean):State {
+        val next=if(delete) profiles.filterNot {it.id==id}
+            else profiles.map {if(it.id==id) it.copy(paused=!it.paused) else it}
+        return if(group==id && next.none {it.id==id && !it.paused})
+            copy(profiles=next,group=next.firstOrNull {!it.paused}?.id.orEmpty(),selected="")
+        else copy(profiles=next)
     }
     fun add(p:Profile):State {
         checkInput(!p.expired,"该订阅已过期")
@@ -96,10 +111,12 @@ object Vault:Serializer<State> {
     }
 }
 class Luma:Application() {
+    @Volatile var activeTunnel:Tunnel?=null
     val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
     val store by lazy { DataStoreFactory.create(Vault,scope=scope){ File(noBackupFilesDir,"profiles.bin") } }
     val state=MutableStateFlow<State?>(null)
     val notice=MutableStateFlow("")
+    val loadFailed=MutableStateFlow(false)
     val ready by lazy {
         Libbox.setup(SetupOptions().apply {
             basePath=filesDir.path
@@ -113,10 +130,14 @@ class Luma:Application() {
     }
     override fun onCreate() {
         super.onCreate()
-        scope.launch {
-            store.data.catch { notice.value="无法解密本地配置，原文件已保留" }.collect {state.value=it}
-        }
+        load()
         scope.launch { shortcuts(this@Luma) }
+    }
+    fun load() {
+        loadFailed.value=false
+        scope.launch {
+            store.data.catch {loadFailed.value=true}.collect {state.value=it}
+        }
     }
     fun change(edit:(State)->State) { scope.launch { runCatching { store.updateData { edit(it) } }.onFailure {notice.value=it.hint()} } }
     fun validate(n:Node) {
@@ -154,8 +175,8 @@ class Luma:Application() {
         checkInput(valid.isNotEmpty(),"内核未找到有效节点，请检查认证信息、协议和参数")
         return profile.copy(nodes=valid,failed=profile.failed+profile.nodes.size-valid.size)
     }
-    fun read(text:String):Profile {
-        val address=unwrap(text)
+    // MainActivity unwraps once, before asking the user to confirm the destination.
+    fun read(address:String):Profile {
         if(!isWeb(address)) return checked(parse(address))
         var url=address.toHttpUrl()
         checkInput(url.username.isEmpty() && url.password.isEmpty(),"请使用不含登录凭据的订阅网址")
@@ -182,10 +203,18 @@ class Luma:Application() {
     }
     suspend fun refresh(old:Profile,newUrl:String=old.url):Boolean=withContext(Dispatchers.IO) {
         val result=runCatching { old.replaceWith(read(newUrl)) }
-        store.updateData { s->s.copy(profiles=s.profiles.map { p->
-            if(p!=old) p else result.getOrElse {old.copy(error=it.hint()+" · 已保留原节点")}
-        }) }
-        result.isSuccess
+        var applied=false
+        store.updateData { s->
+            if(old !in s.profiles) return@updateData s
+            val next=when {
+                s.profiles.any {it.id!=old.id && it.url==newUrl}->old.copy(error="订阅地址已存在，已保留原节点")
+                else->result.getOrElse {old.copy(error=it.hint()+" · 已保留原节点")}
+            }
+            applied=next.error.isEmpty()
+            val missing=s.group==old.id && s.selected.isNotEmpty() && next.nodes.none {it.id==s.selected}
+            s.copy(profiles=s.profiles.map {if(it.id==old.id) next else it},selected=if(missing) "" else s.selected)
+        }
+        applied
     }
 }
 val Context.luma get()=applicationContext as Luma

@@ -27,32 +27,6 @@ import kotlinx.coroutines.*
 import java.text.SimpleDateFormat
 import java.util.*
 
-import java.net.InetSocketAddress
-import org.json.JSONObject
-
-suspend fun measure(c:MainActivity,list:List<Node>)=withContext(Dispatchers.IO) {
-    val net=c.getSystemService(ConnectivityManager::class.java).physical()?:throw InputError("没有可用网络")
-    val queue=java.util.concurrent.ConcurrentLinkedQueue(list)
-    val results=java.util.concurrent.ConcurrentHashMap<String,Int>()
-    coroutineScope {
-        repeat(5) {
-            launch {
-                while(isActive) {
-                    val n=queue.poll()?:break
-                    if(n.type in listOf("tuic","wireguard","hysteria","hysteria2") || JSONObject(n.config).optJSONObject("transport")?.optString("type")=="quic") continue
-                    results[n.id]=runCatching {
-                        val address=net.getByName(n.host)
-                        val t=SystemClock.elapsedRealtime()
-                        net.socketFactory.createSocket().use {it.connect(InetSocketAddress(address,n.port),3000)}
-                        (SystemClock.elapsedRealtime()-t).toInt().coerceAtLeast(1)
-                    }.getOrDefault(-1)
-                }
-            }
-        }
-    }
-    c.luma.store.updateData { s->s.copy(stats=s.stats+results.mapValues { (id,value)->(s.stats[id]?:Measure()).record(value) }) }
-    c.message("已测 "+results.size+" 个 TCP 端口，UDP 节点需连接验证")
-}
 fun MainActivity.modify(restart:Boolean=false,edit:(State)->State) {
     luma.scope.launch {
         runCatching {
@@ -71,20 +45,13 @@ fun MainActivity.modify(restart:Boolean=false,edit:(State)->State) {
     var valid by remember {mutableStateOf(false)}
     var options by remember {mutableStateOf(false)}
     var detail by remember {mutableStateOf<Node?>(null)}
-    var job by remember {mutableStateOf<Job?>(null)}
-    val scope=rememberCoroutineScope()
-    fun test(ns:List<Node>) {
-        job=scope.launch {
-            try { measure(a,ns) } catch(e:Exception) { if(e !is CancellationException) a.message(e.hint()) }
-            finally {job=null}
-        }
-    }
+    val test=a.latency
     val all=remember(s.profiles){s.profiles.filterNot {it.paused}.flatMap {p->p.nodes.map { p to it } }}
     val shown=remember(s,search,group,filter,sort,proto,place,valid) {
         val matches=all.filter {(p,n)-> (group.isBlank() || p.id==group) &&
             (s.label(n).contains(search,true) || n.name.contains(search,true)) && (proto.isBlank() || n.type==proto) &&
-            (place.isBlank() || region(n)==place) && (!valid || s.stats[n.id]?.ms!=-1) &&
-            when(filter){1->n.id in s.favorites;2->n.id in s.recent;else->true} }
+            (place.isBlank() || region(n)==place) && (filter==3 || !valid || (s.stats[n.id]?.ms?:0)>=0) &&
+            when(filter){1->n.id in s.favorites;2->n.id in s.recent;3->(s.stats[n.id]?.ms?:0)<0;else->true} }
         when(sort) {
             1->matches.sortedBy {s.stats[it.second.id]?.ms?.takeIf {x->x>0}?:Int.MAX_VALUE}
             2->matches.sortedBy {s.rank(it.second)}
@@ -95,18 +62,26 @@ fun MainActivity.modify(restart:Boolean=false,edit:(State)->State) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             OutlinedTextField(search,{search=it},Modifier.weight(1f),singleLine=true,placeholder={Text(tr("搜索节点","Search"))},leadingIcon={Icon(Icons.Outlined.Search,null)},shape=round)
             Action(Icons.Outlined.Tune,"筛选"){options=true}
-            Action(if(job!=null) Icons.Outlined.Close else Icons.Outlined.Speed,"测速"){if(job!=null) job?.cancel() else test(shown.map {it.second})}
+            Action(if(test.busy) Icons.Outlined.Close else Icons.Outlined.Speed,"测速"){if(test.busy) test.cancel() else test.start(shown.map {it.second})}
         }
         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            listOf(tr("全部","All"),tr("收藏","Stars"),tr("最近","Recent")).forEachIndexed {i,t->FilterChip(filter==i,{filter=i},{Text(t)})}
-            if(job!=null) TextButton({job?.cancel()}){Text("取消测速")}
+            listOf(tr("全部","All"),tr("收藏","Stars"),tr("最近","Recent"),tr("未通过","Failed")).forEachIndexed {i,t->FilterChip(filter==i,{filter=i},{Text(t)})}
+            if(test.busy) TextButton({test.cancel()}){Text("取消测速")}
         }
         Surface(color=neutral,shape=round) {
             Entry(Icons.Outlined.AutoAwesome,tr("自动优选","Automatic"),s.current()?.name?:tr("请先添加订阅","Import a profile"),end={if(s.selected=="") Icon(Icons.Outlined.Check,null,tint=blue)}) {
                 a.modify(true){it.copy(selected="",group=group.ifBlank {it.group})}
             }
         }
-        Small("  "+shown.size+" 个节点  ·  长按查看详情  ·  TCP 测速")
+        if(test.busy) {
+            Small("  HTTPS 测速  ${test.measured.size} / ${test.pending.size}  ·  已通过 ${test.measured.values.count {it.ms>0}}")
+            LinearProgressIndicator(progress={test.measured.size.toFloat()/test.pending.size.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth())
+        } else {
+            val passed=remember(shown,s.stats,s.checks) {
+                shown.count { (_,n)->(s.latestCheck(n.id)?.ms?:0)>0 }
+            }
+            Small("  "+shown.size+" 个节点  ·  HTTPS 通过 $passed  ·  点按重测")
+        }
         LazyColumn {
             items(shown,key={it.first.id+it.second.id}) {(p,n)->
                 val active=v.node?.id==n.id && v.group==p.id
@@ -117,8 +92,16 @@ fun MainActivity.modify(restart:Boolean=false,edit:(State)->State) {
                 },onLongClick={detail=n}).padding(vertical=11.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     if(active||selected) Icon(Icons.Outlined.CheckCircle,null,tint=if(active) mint else blue,modifier=Modifier.size(18.dp))
                     Title(s.label(n),(if(active) "当前 · " else "")+p.name.take(14)+" · "+n.type.uppercase())
-                    val m=s.stats[n.id]
-                    Text(delayText(m),color=when {m==null->gray;m.ms<0->red;else->mint},fontSize=12.sp,modifier=Modifier.clickable {if(job==null) test(listOf(n))}.padding(vertical=12.dp))
+                    val m=test.measured[n.id]?.takeIf {test.busy}?:s.stats[n.id]
+                    val waiting=n.id in test.pending && n.id !in test.measured
+                    Column(Modifier.clickable {if(!test.busy) test.start(listOf(n))}.heightIn(min=48.dp).widthIn(min=58.dp),
+                        horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.Center) {
+                        if(waiting) Text(if(n.id in test.running) "检测中" else "排队中",color=blue,fontSize=12.sp)
+                        else {
+                            Text(delayText(m),color=when {m==null->gray;m.ms<0->red;else->mint},fontSize=13.sp,fontWeight=FontWeight.SemiBold)
+                            if(m!=null) Text(testStamp(m,s.checks[n.id],test.busy && n.id in test.measured),fontSize=10.sp,color=gray)
+                        }
+                    }
                     Action(if(n.id in s.favorites) Icons.Outlined.Star else Icons.Outlined.StarBorder,"收藏",if(n.id in s.favorites) Color(0xFFF59E0B) else gray) {
                         a.modify {it.copy(favorites=if(n.id in it.favorites) it.favorites-n.id else it.favorites+n.id)}
                     }
@@ -141,7 +124,7 @@ fun MainActivity.modify(restart:Boolean=false,edit:(State)->State) {
         choices("协议",listOf("全部")+types,types.indexOf(proto)+1){proto=types.getOrNull(it-1).orEmpty()}
         val places=all.map {region(it.second)}.filter {it.isNotBlank()}.distinct()
         choices("地区图标",listOf("全部")+places,places.indexOf(place)+1){place=places.getOrNull(it-1).orEmpty()}
-        FilterChip(valid,{valid=!valid},{Text("隐藏不可达")})
+        FilterChip(valid,{valid=!valid},{Text("隐藏未通过")})
         Ok("显示结果"){options=false}
     }
     detail?.let {n->
@@ -149,10 +132,19 @@ fun MainActivity.modify(restart:Boolean=false,edit:(State)->State) {
         var confirm by remember {mutableStateOf(false)}
         Pop("节点详情",{detail=null}) {
             Small(n.type.uppercase()+"   ·   "+if(s.hide) "地址已隐藏" else n.host+":"+n.port)
-            Small("上次检测 "+date(s.stats[n.id]?.last)+" · "+delayText(s.stats[n.id]))
+            val latest=s.stats[n.id]
+            Small("上次检测 "+date(latest?.last)+" · "+delayText(latest))
+            Small(when {
+                latest==null->"点下方按钮，通过该线路检测 HTTPS 延迟。"
+                latest.autoAlpn->"原配置仅指定 h3，改用默认 ALPN 后 HTTPS 检测通过。已保留证书校验和原始配置。"
+                latest.ms==-2->"测速环境或配置载入失败，请重新检测。"
+                latest.ms<0->"检测站点未返回有效响应。请检查网络后重试，单次失败不代表节点失效。"
+                s.latestCheck(n.id)==null->"历史测速记录，建议重新检测 HTTPS 延迟。"
+                else->"上次 HTTPS 检测结果。点下方按钮获取当前延迟。"
+            })
             Field(name,"显示名称"){name=it}
             Ok("保存名称",name.isNotBlank()){a.modify {it.copy(names=it.names+(n.id to name.trim()))};detail=null}
-            TextButton({test(listOf(n));detail=null}){Text("重新检测 TCP 端口")}
+            TextButton({test.start(listOf(n));detail=null},enabled=!test.busy){Text("重新检测 HTTPS 延迟")}
             if(n.link.isNotBlank()) {
                 if(confirm) Small("链接包含密码或密钥，其他应用可能读取剪贴板。",red)
                 TextButton({if(confirm){a.copy(n.link);detail=null}else confirm=true}) { Text(if(confirm) "确认复制" else "复制节点链接") }
@@ -160,7 +152,7 @@ fun MainActivity.modify(restart:Boolean=false,edit:(State)->State) {
         }
     }
 }
-@Composable fun Profiles(a:MainActivity,s:State,v:Live) {
+@Composable fun Profiles(a:MainActivity,s:State) {
     var edit by remember {mutableStateOf<Profile?>(null)}
     LazyColumn(Modifier.fillMaxSize().padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
         if(s.profiles.isEmpty()) item {
@@ -186,8 +178,8 @@ fun MainActivity.modify(restart:Boolean=false,edit:(State)->State) {
                     Small("已用 "+bytes(used)+"  /  总量 "+bytes(total))
                     Small("剩余 "+bytes(if(total!=null && used!=null) (total-used).coerceAtLeast(0) else null))
                     Small("到期 "+date(p.expiry)+(p.expiry?.let {" · "+((it-System.currentTimeMillis())/86400000L).coerceAtLeast(0)+" 天" }?:""))
-                    val tested=p.nodes.count {s.stats[it.id]!=null}
-                    Small("检测可达 "+if(tested==0) "未测速" else ""+p.nodes.count {(s.stats[it.id]?.ms?:0)>0}+" / 已测 $tested")
+                    val tested=p.nodes.count {s.latestCheck(it.id)!=null}
+                    Small("近 24 小时 HTTPS 通过 "+if(tested==0) "暂无有效记录" else ""+p.nodes.count {(s.latestCheck(it.id)?.ms?:0)>0}+" / 已测 $tested")
                     Small("更新 "+date(p.updated))
                     p.warning()?.let {Small(it,red)}
                 }
@@ -208,9 +200,9 @@ fun MainActivity.modify(restart:Boolean=false,edit:(State)->State) {
                 Field(url,"粘贴新的订阅地址"){url=it}
                 TextButton({a.offer(url,p);edit=null},enabled=url.isNotBlank()){Text("验证并替换地址")}
             }
-            TextButton({a.modify(v.group==p.id){s0->s0.copy(profiles=s0.profiles.map {if(it.id==p.id) it.copy(paused=!it.paused) else it})};edit=null}) {Text(if(p.paused) "恢复使用" else "暂停订阅")}
+            TextButton({a.modify {it.editProfile(p.id,delete=false)};edit=null}) {Text(if(p.paused) "恢复使用" else "暂停订阅")}
             TextButton({
-                if(deleting){a.modify(v.group==p.id){s0->s0.copy(profiles=s0.profiles.filterNot {it.id==p.id})};edit=null}
+                if(deleting){a.modify {it.editProfile(p.id,delete=true)};edit=null}
                 else deleting=true
             }) {Text(if(deleting) "确认删除订阅与节点" else "删除订阅",color=red)}
         }

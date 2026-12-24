@@ -114,7 +114,7 @@ import java.util.concurrent.atomic.AtomicBoolean
                     Ok("保存"){
                         val dns=value.trim().ifBlank {State().dns}
                         if(d=="mtu" && value.isNotBlank() && value.toIntOrNull() !in 1280..1500) a.message("MTU 范围无效")
-                        else if(d=="dns" && runCatching {val u=java.net.URI(if("://" in dns) dns else "udp://"+dns);u.host!=null && u.scheme in listOf("https","tls","udp") && u.userInfo==null}.getOrDefault(false).not()) a.message("DNS 地址无效")
+                        else if(d=="dns" && runCatching {dnsUri(dns)}.isFailure) a.message("DNS 地址无效")
                         else {a.modify(d!="prefer"){when(d){"dns"->it.copy(dns=dns);"mtu"->it.copy(mtu=value.toIntOrNull()?:0);else->it.copy(prefer=value.trim())}};close()}
                     }
                 }
@@ -133,12 +133,12 @@ import java.util.concurrent.atomic.AtomicBoolean
             "diagnose"->Diagnostics(a,s,v,close)
             "help"->Pop("使用说明与常见问题",close) {
                 Text("通过 ＋ 导入服务商配置。核对节点数量后确认，点按电源授予 VPN 权限。")
-                Small("长按节点查看详情。批量测速只检查 TCP 端口。若隧道已建立但联网失败，请检查订阅到期、DNS 和节点。")
+                Small("长按节点查看详情。超过 24 小时的结果会标记为历史。若隧道已建立但联网失败，请检查订阅到期、DNS 和节点。")
                 Small("小米等系统可在应用信息中允许后台运行、自启动，电池策略选无限制。开机连接需要已授权。")
                 Small("严格保护会禁用分流与局域网。需在系统 VPN 设置里同时启用始终开启和阻止非 VPN 连接，才能防止服务退出时流量直连。")
                 TextButton({runCatching {a.startActivity(Intent(Settings.ACTION_VPN_SETTINGS))}}){Text("打开系统 VPN 设置")}
-                Small("检测使用 Cloudflare 和 Google 的 HTTPS 204 地址。未收集浏览历史。")
-                Head("Luma VPN 1.0.5")
+                Small("节点测速通过各自代理访问 Cloudflare 或 Google 的 HTTPS 204 地址。显示的是上次实测延迟和时间，未通过不一定代表节点失效。")
+                Head("Luma VPN "+BuildConfig.VERSION_NAME)
                 Small("Hiddify Core v5.9.15 · Hiddify sing-box\nhttps://github.com/hiddify/hiddify-core\nGPL v3 及上游附加条款，非商业使用。独立界面、存储、订阅与 Android 集成。")
                 Small("AndroidX、Kotlin、OkHttp、Gson、ZXing、SnakeYAML、Zip4j · Apache 2.0。完整许可证见随附源码。")
             }
