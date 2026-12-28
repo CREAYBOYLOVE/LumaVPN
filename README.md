@@ -1,56 +1,70 @@
-<p align="center"><img src="artwork/Luma.svg" alt="轻连" width="88"></p>
+<p align="center"><img src="artwork/Luma.svg" alt="轻连应用图标" width="88"></p>
 
 <h1 align="center">轻连 · Luma VPN</h1>
 
-<p align="center">Android 8.0 起 · Kotlin 与 Jetpack Compose · Hiddify Core 5.9.15</p>
+<p align="center">Android 手机和平板上的个人 VPN 客户端</p>
 
-轻连把导入订阅、选择节点和建立 VPN 放在手机上完成。无需注册、付费或 Root，没有广告，也不提供服务器或内置公共节点。使用前请准备自己的订阅或兼容配置。
+<p align="center"><a href="https://github.com/CREAYBOYLOVE/LumaVPN/releases/tag/v1.0.14">下载正式版</a> · <a href="docs/GUIDE.md">使用指南</a> · <a href="docs/PRIVACY.md">隐私说明</a> · <a href="android/README.md">从源码构建</a> · <a href="CHANGELOG.md">更新记录</a></p>
 
-## 下载 1.0.9
+轻连可以把自己的订阅导入 Android，在节点列表中对比实际代理延迟，一键连接，也可以把选中的线路一次分享给另一台设备。手机使用底部导航，平板宽屏使用侧栏和分栏布局。
 
-| 文件 | 适用场景 |
+**使用前请准备自己的订阅或节点。** 应用不提供服务器，不内置公共节点，无需注册、付费或 Root，不含广告。
+
+## 下载 1.0.14
+
+最低 Android 8.0（API 26），应用包名为 `app.luma.vpn`。大多数近年的 Android 手机和平板可以直接选 ARM64 版。
+
+| 下载 | 适用情况 |
 | --- | --- |
-| [ARM64 正式版](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.9/LumaVPN-v1.0.9-arm64-v8a.apk) | 大多数近年的 64 位 ARM 安卓手机 |
-| [通用正式版](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.9/LumaVPN-v1.0.9-universal.apk) | 不确定手机架构时使用 |
-| [SHA-256 校验值](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.9/SHA256SUMS.txt) | 检查 APK 下载是否完整 |
+| [ARM64 正式版 · 52.5 MiB](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.14/LumaVPN-v1.0.14-arm64-v8a.apk) | 首选，适用于 64 位 ARM 设备 |
+| [通用正式版 · 178 MiB](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.14/LumaVPN-v1.0.14-universal.apk) | 不确定处理器架构，或使用其他受支持的架构 |
+| [SHA-256 校验文件](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.14/SHA256SUMS.txt) | 校验两个 APK 和配套 Android 源码包 |
+| [Android 工程源码包](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.14/LumaVPN-Android-1.0.14-Source.zip) | 含已校验的官方 Hiddify Core AAR，可直接打开 `android/` 工程 |
 
-从同签名旧版升级时，直接覆盖安装即可。卸载会清除本机订阅和密钥，换机前请先在「设置」中创建密码保护的备份。[查看发布页](https://github.com/CREAYBOYLOVE/LumaVPN/releases/tag/v1.0.9) · [更新记录](CHANGELOG.md)
+已有同签名旧版可直接覆盖安装。**升级前请勿卸载**，卸载会清除本机配置和密钥。换机前可在「设置 → 加密备份」创建带密码的备份。
 
-## 第一次使用
+## 第一次连接
 
-1. **导入。** 点首页右上角的「＋」，可以粘贴链接、扫码、识别相册截图、读取剪贴板、选择文件或手动添加。核对来源与有效节点数，确认后保存。
-2. **连接。** 保留「自动优选」或在「节点」中手动选择。点首页电源按钮，同意 Android 的 VPN 授权。隧道建立后还会进行 HTTPS 验证，请等到显示「已连接」。
-3. **管理。** 在「订阅」查看更新时间、流量与到期信息。服务商未返回的字段会显示「未提供」。更新遇到空配置、解析错误或数量异常时保留旧节点。
-4. **断开。** 再点一次电源按钮，或使用系统磁贴和通知。如果需要在隧道停止后继续禁止直连，请在 Android 系统 VPN 设置中启用始终开启和阻止非 VPN 连接。
+1. 点首页右上角的 **＋**。可以粘贴订阅链接、扫描二维码、识别相册截图、从剪贴板或本地文件导入，也可以手动添加节点。
+2. 核对来源和有效节点数，再确认导入。支持常见分享链接、Base64 订阅、Clash / Meta YAML 和 sing-box JSON 中的兼容节点。
+3. 保留「自动优选」，或在「节点」页选定一条线路。回到首页点电源按钮，按提示允许 Android 建立 VPN。
+4. 等待显示「已连接」。应用会在建立隧道后再检查 HTTPS 连通性。再次点电源按钮即可断开，也可以使用通知、系统快捷磁贴或桌面小组件。
 
-## 节点测速怎么看
+可导入的协议包括 VLESS、VMess、Trojan、Shadowsocks、Hysteria2、TUIC 和 WireGuard 等。具体参数和传输方式受解析器及内核限制。导入时只提取兼容的节点，订阅中的复杂策略组、脚本和远程规则不会完整继承。[查看测试范围与已知问题](docs/TESTING.md)
 
-点「节点」右上角的表盘测试当前筛选范围，点某行右侧的结果可单独重测。最多四条线路并发。点叉号可取消，已完成的结果会保留。测试会消耗少量流量。
+## 三个常用操作
 
-| 显示 | 含义 |
+### 一次测完列表中的节点
+
+点「节点」页右上角的测速图标。默认检测当前筛选范围内的所有节点，**每批最多 64 条并发**，先完成的先显示结果。点某行的延迟可单独重测，取消批量测速会保留已完成的结果。
+
+| 列表显示 | 怎样理解 |
 | --- | --- |
-| 毫秒数和时间 | 该代理上一次收到 HTTPS 204 响应的耗时和检测时间。包含建连、TLS 和响应，不计排队时间，也不代表下载带宽 |
-| 历史 | 超过 24 小时或旧版本无法确认来源的记录 |
-| 兼容 | 原配置未通过，AnyTLS 兼容重试通过了 HTTPS 检查 |
-| 未测速 | 当前还没有结果。请确认筛选条件或是否中途取消 |
-| 未通过 | 本次没有收到预期响应。可点「未通过」后再次测速，或切换网络对照 |
-| 检测异常 | 检测环境或配置启动失败，可单条重试并检查配置 |
+| 毫秒数和时间 | 这条代理线路最近一次成功收到 HTTPS 204 的耗时和检测时间。要看下载带宽，请另行测试 |
+| 历史 | 结果已超过 24 小时或无法确认来源，建议重测 |
+| 兼容 | 仅指定 h3 的 AnyTLS 配置在默认 ALPN 重试后通过，保留了证书校验 |
+| 未测速 | 暂无结果，检查是否被筛选排除或中途取消 |
+| 未通过 | 本次未取得预期响应，建议换个时间或网络单独重试 |
+| 检测异常 | 检测环境或配置启动失败，请检查节点配置 |
 
-**1.0.9 的 AnyTLS 修复。** 部分订阅仅为 AnyTLS 填写了 `h3`，服务端可能因此拒绝 TLS 协商。轻连先按原参数测速，只有失败后才对符合条件的节点用默认 ALPN 再试一次。服务端名称、认证信息、证书校验与原始订阅保持不变。兼容结果通过后，连接可在 24 小时内优先复用。此处理不会改变 Hysteria2、TUIC 或其他协议的 ALPN。参见 [ALPN 协商规范](https://www.rfc-editor.org/rfc/rfc7301.html#section-3.2)。
+### 线路故障时尽量保持在同一个国家
 
-两种网络下都超时或拒绝连接时，请核对服务商状态、端口及线路限制。单次检测失败无法证明服务器永久不可用。检测成功也不能保证每个应用都能联网。
+选择带明确国旗的节点，在「设置 → 连接」开启 **自动重连、故障时仅切换同国节点、记住上次成功节点**。线路持续不可用时，轻连只检查同一订阅内原始国旗一致的候选节点，通过本轮 HTTPS 检测后才会切换。没有明确国旗或没有通过检测的备用线路时，继续重试原节点。
 
-## 来源与许可
+国旗来自服务商标注，无法保证实际出口位置。即使在同一国家内换线，IP 地址也可能变化。希望固定一条线路时，关闭「故障时仅切换同国节点」。如需在 VPN 服务退出后阻止直连，请阅读[系统断网保护说明](docs/GUIDE.md)。
 
-本仓库派生自 [Hiddify Core v5.9.15](https://github.com/hiddify/hiddify-core/tree/4e5a9a357003d0a995360586702fd24c53042e3f)，Android 客户端调用其官方 AAR，保留上游 Go 内核及 sing-box 网络实现。轻连独立开发了界面、订阅处理、Android VpnService 集成、加密存储、测速和诊断。[Hiddify App](https://github.com/hiddify/hiddify-app) 是架构参考。感谢 Hiddify 与 sing-box 社区。本项目独立维护，未获上游官方背书。
+### 一张二维码分享多个节点
 
-使用和分发请遵守 [GPL v3 与上游附加条款](LICENSE.md)，包括署名、非商业使用、说明修改和相同许可等要求。[完整出处及版本](docs/ORIGINS.md) · [第三方组件](licenses/NOTICE.md) · [上游 README](https://github.com/CREAYBOYLOVE/LumaVPN/blob/codex/luma-android/README.upstream.md)
+在「节点」页点 **多选**，勾选后点「分享」。可以生成一张二维码、复制一条合并链接，或使用系统分享。另一台设备用轻连 **1.0.12 或以上版本** 扫码或从剪贴板导入。超过单张二维码容量时，可改发合并链接或一个 JSON 文件。
 
-## 文档
+**分享内容包含节点凭据。** 合并链接在本地压缩生成，持有者可以还原配置。请只发给可信的人，勿在公开 Issue 中粘贴节点、订阅、二维码、备份或原始日志。
 
-- [安装、导入和常见问题](docs/GUIDE.md)
-- [隐私与联网说明](docs/PRIVACY.md)
-- [验证范围与已知问题](docs/TESTING.md)
-- [Android 工程、内核下载与构建](android/README.md)
+## 技术来源与开发
 
-反馈问题时，请只提供应用版本、系统大版本、网络类型和脱敏后的现象。请勿公开订阅链接、节点、二维码、密钥、备份或原始日志。
+轻连直接派生自 [Hiddify Core v5.9.15](https://github.com/hiddify/hiddify-core/tree/4e5a9a357003d0a995360586702fd24c53042e3f)，使用其官方 Android 内核。应用层在 [android/](android/) 目录中，使用 Kotlin、Jetpack Compose 和 Android VpnService，独立实现界面、订阅解析、节点管理、分享、网络恢复和加密存储。[Hiddify App](https://github.com/hiddify/hiddify-app) 是架构参考。本项目独立维护，未获上游官方背书。
+
+从 Git 仓库或 GitHub 自动生成的源码包构建时，请先按 [Android 构建说明](android/README.md) 下载并校验官方 AAR。随 Release 单独提供的 Android 工程源码包已包含该文件。两种方式都不包含正式签名密钥。
+
+感谢 Hiddify、sing-box、ray2sing 和其他上游贡献者。请遵守 [GPL v3 与上游附加条款](LICENSE.md)，包括署名、非商业使用、说明修改和相同许可等要求。[上游出处、固定版本与改动](docs/ORIGINS.md) · [第三方组件与许可](licenses/NOTICE.md) · [上游 README](https://github.com/CREAYBOYLOVE/LumaVPN/blob/v1.0.14/README.upstream.md)
+
+反馈问题时，请提供应用版本、Android 大版本、接入网络类型、复现步骤和脱敏后的错误提示。提交前请先阅读[隐私与联网说明](docs/PRIVACY.md)。

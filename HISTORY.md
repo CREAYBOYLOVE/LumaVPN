@@ -5,6 +5,8 @@ Changelog
 (unreleased)
 ------------
 
+- Luma Android 1.0.14 adds parallel HTTPS checks, same-country recovery, compact sharing and tablet layouts. See CHANGELOG.md. [Luma]
+
 New
 ~~~
 - The proxy list shows each VLESS, VMess and Trojan proxy's transport and

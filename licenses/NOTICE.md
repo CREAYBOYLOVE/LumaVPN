@@ -10,7 +10,7 @@
 | [Hiddify sing-box](https://github.com/hiddify/hiddify-sing-box) | 网络协议和路由 | [许可声明](sing-box.txt) |
 | [ray2sing](https://github.com/hiddify/ray2sing) | 上游转换模块 | [CC0 1.0](ray2sing.txt) |
 | [Kotlin](https://github.com/JetBrains/kotlin) 2.2.10、[AndroidX](https://github.com/androidx/androidx) | Compose、Material 3、DataStore 和生命周期 | [Apache 2.0](Apache-2.0.txt) |
-| [ZXing](https://github.com/zxing/zxing) 3.5.3 | 本地二维码识别 | [Apache 2.0](Apache-2.0.txt) |
+| [ZXing](https://github.com/zxing/zxing) 3.5.3 | 本地二维码识别与生成 | [Apache 2.0](Apache-2.0.txt) |
 | [OkHttp](https://github.com/square/okhttp) 4.12.0、[Gson](https://github.com/google/gson) 2.10.1 | 网络请求和序列化 | [Apache 2.0](Apache-2.0.txt) |
 | [SnakeYAML](https://bitbucket.org/snakeyaml/snakeyaml) 2.3、[Zip4j](https://github.com/srikanth-lingala/zip4j) 2.11.5 | YAML 解析和加密备份 | [Apache 2.0](Apache-2.0.txt) |
 | [JUnit](https://github.com/junit-team/junit4) 4.13.2、[JSON-java](https://github.com/stleary/JSON-java/tree/20240303)、[AndroidX Test](https://github.com/android/android-test) | 仅测试 | 见各上游项目许可 |

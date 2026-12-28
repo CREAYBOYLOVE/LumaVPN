@@ -32,18 +32,19 @@ import java.util.*
     @Composable fun toggle(icon:ImageVector,title:String,value:Boolean,restart:Boolean=false,edit:(State)->State) {
         Entry(icon,title,end={Switch(value,{a.modify(restart,edit)})}){a.modify(restart,edit)}
     }
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal=10.dp)) {
+    var advanced by remember {mutableStateOf(false)}
+    PairedContent(Modifier.fillMaxSize().padding(horizontal=10.dp),first={
         section(tr("连接","Connection"))
         toggle(Icons.Outlined.PowerSettingsNew,tr("打开应用自动连接","Connect on launch"),s.launch){it.copy(launch=!it.launch)}
         toggle(Icons.Outlined.RestartAlt,tr("开机自动连接","Connect on boot"),s.boot){it.copy(boot=!it.boot)}
         toggle(Icons.Outlined.Sync,tr("自动重连","Reconnect"),s.reconnect,true){it.copy(reconnect=!it.reconnect)}
-        toggle(Icons.Outlined.SwapHoriz,tr("故障时切换节点","Failover"),s.failover,true){it.copy(failover=!it.failover)}
+        toggle(Icons.Outlined.SwapHoriz,tr("故障时仅切换同国节点","Same-country failover"),s.failover,true){it.copy(failover=!it.failover)}
+        if(s.failover) Small(if(s.reconnect) "    仅用同一订阅内国旗相同且检测通过的节点。国旗不明或没有备用时，重试原节点。实际出口由服务商决定。" else "    需要开启自动重连才能切换。")
         toggle(Icons.Outlined.History,tr("记住上次成功节点","Remember last node"),s.remember){it.copy(remember=!it.remember)}
         Entry(Icons.Outlined.Language,tr("优先地区","Preferred region"),s.prefer){a.dialog="prefer"}
         section(tr("网络 · 变更将重建隧道","Network · reconnects on change"))
         Entry(Icons.Outlined.Tune,tr("代理模式","Mode"),modes[s.mode]){a.dialog="mode"}
         Entry(Icons.Outlined.Apps,tr("应用分流","Applications"),if(s.strict) "严格保护中" else splits[s.split]){a.dialog="apps"}
-        var advanced by remember {mutableStateOf(false)}
         Entry(Icons.Outlined.SettingsEthernet,tr("高级网络设置","Advanced network"),"DNS  ·  IPv6  ·  MTU"){advanced=!advanced}
         if(advanced) {
             Entry(Icons.Outlined.Dns,"DNS",s.dns){a.dialog="dns"}
@@ -55,6 +56,7 @@ import java.util.*
         Entry(Icons.Outlined.Update,tr("自动更新周期","Auto update"),if(s.hours==0) "已关闭" else "每 "+s.hours+" 小时"){a.dialog="interval"}
         toggle(Icons.Outlined.Wifi,tr("仅非计费 Wi-Fi 更新","Unmetered Wi-Fi only"),s.wifi){it.copy(wifi=!it.wifi)}
         toggle(Icons.Outlined.Notifications,tr("流量、到期及更新提醒","Profile alerts"),s.alert){it.copy(alert=!it.alert)}
+    }) {
         section(tr("外观","Appearance"))
         Entry(Icons.Outlined.Brightness6,tr("主题","Theme"),listOf("浅色","深色","跟随系统")[s.theme]){a.modify {it.copy(theme=(it.theme+1)%3)}}
         Entry(Icons.Outlined.Translate,"简体中文 / English",if(s.english) "English · primary controls" else "简体中文"){a.modify {it.copy(english=!it.english)}}

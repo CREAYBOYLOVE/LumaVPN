@@ -153,7 +153,24 @@ private fun tls(o:JSONObject,sni:String?,alpn:String?,fp:String?,key:String?,sid
     if(key!=null) t.put("reality",obj("enabled" to true,"public_key" to key,"short_id" to sid))
     o.put("tls",t)
 }
+private fun checkJsonDepth(s:String) {
+    var depth=0
+    var inside=false
+    var escape=false
+    s.forEach { c->
+        if(!inside && c in "[{") checkInput(++depth<24,"配置层级过深")
+        if(!inside && c in "]}") depth--
+        if(!escape && c=='"') inside=!inside
+        escape=!escape && c=='\\'
+    }
+}
+
 private fun share(s:String):JSONObject {
+    if(s.startsWith(NODE_PREFIX)) {
+        val json=un64(s.removePrefix(NODE_PREFIX))
+        checkJsonDepth(json)
+        return JSONObject(json)
+    }
     val scheme=s.substringBefore(':').lowercase()
     val type=when(scheme) {
         "ss"->"shadowsocks"
@@ -250,7 +267,10 @@ fun parse(raw:String,url:String="",name:String="",info:String="",validate:(Node)
     var bad=0
     var dup=0
     var prefix=""
-    if(!s.contains("://") && !s.contains(':') && !s.startsWith("<")) {
+    if(s.startsWith(BUNDLE_PREFIX)) {
+        s=unpackBundle(s)
+        prefix="轻连合并分享 · "
+    } else if(!s.contains("://") && !s.contains(':') && !s.startsWith("<")) {
         s=runCatching { un64(s).trim() }.getOrDefault(s)
         prefix="Base64 · "
     }
@@ -263,15 +283,7 @@ fun parse(raw:String,url:String="",name:String="",info:String="",validate:(Node)
     }
     val format=when {
         s.startsWith("{") || s.startsWith("[") -> {
-            var depth=0
-            var inside=false
-            var escape=false
-            s.forEach { c->
-                if(!inside && c in "[{") checkInput(++depth<24,"配置层级过深")
-                if(!inside && c in "]}") depth--
-                if(!escape && c=='"') inside=!inside
-                escape=!escape && c=='\\'
-            }
+            checkJsonDepth(s)
             val root=if(s.startsWith("[")) obj("outbounds" to JSONArray(s)) else JSONObject(s)
             if(root.has("type")) add {root} else for(key in listOf("outbounds","endpoints")) {
                 val a=root.optJSONArray(key)?:continue

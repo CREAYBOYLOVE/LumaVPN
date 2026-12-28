@@ -14,6 +14,7 @@ import com.hiddify.core.libbox.TunOptions
 import com.hiddify.core.libbox.OverrideOptions
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.selects.select
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Request
@@ -178,6 +179,7 @@ class Tunnel:VpnService() {
                 while(isActive) {
                     val next=cm.physical()
                     if(next==null) {
+                        if(underlying!=null && box!=null) setUnderlyingNetworks(emptyArray())
                         underlying=null
                         show(live.value.copy(phase=Phase.LOST))
                         if(!settings.reconnect) break
@@ -187,44 +189,32 @@ class Tunnel:VpnService() {
                     }
                     if(next!=underlying && box!=null) {
                         if(!settings.reconnect) break
-                        show(Live(Phase.RETRY))
-                        closeCore(false)
+                        // Keep the TUN and the chosen exit while moving sockets to the new network.
+                        show(live.value.copy(phase=Phase.RETRY))
+                        underlying=next
+                        if(!setUnderlyingNetworks(arrayOf(next)) || runCatching {box?.resetNetwork()}.isFailure)
+                            closeCore(false)
                         failures=0
                         attempt=SystemClock.elapsedRealtime()
-                        ipv4At=luma.store.data.first().cachedV4(node.id)
                         alpnRetried=false
                     }
                     underlying=next
                     val ipv4Only=ipv4At>0
                     if(box==null) {
-                        try { startCore(node,p,ipv4Only,autoAlpn) } catch(e:Exception) {
+                        try { startCore(node,p,ipv4Only,autoAlpn);engineErrors=0 } catch(e:Exception) {
                             if(BuildConfig.DEBUG) android.util.Log.e("Luma","core stage "+e.javaClass.simpleName)
                             if(!settings.reconnect || ++engineErrors>=3) throw InputError("内核启动失败，请检查节点、分流应用或 DNS 设置")
                             closeCore(false)
-                            show(Live(Phase.RETRY))
+                            show(live.value.copy(phase=Phase.RETRY,node=node,group=p.id))
                             delay(1500L*engineErrors)
                             continue
                         }
                     }
                     ensureActive()
                     platform.notifyNet()
-                    setUnderlyingNetworks(arrayOf(underlying!!))
                     val prev=live.value
                     if(prev.phase!=Phase.ON) show(prev.copy(phase=Phase.CHECK))
-                    val (ms,disableV6)=withContext(Dispatchers.IO) {
-                        var network=cm.tunnel()
-                        for(i in 1..12) {
-                            if(network!=null) break
-                            delay(100)
-                            network=cm.tunnel()
-                        }
-                        if(settings.ipv6 && !ipv4Only) {
-                            val v6=async {withTimeoutOrNull(3500){probe(network,true)}?:-1}
-                            val v4=probe(network,false)
-                            val other=v6.await()
-                            (if(v4>0) v4 else other) to (v4>0 && other<0)
-                        } else probe(network,false) to false
-                    }
+                    val (ms,disableV6)=checkPath(next,ipv4Only)?:continue
                     ensureActive()
                     if(cm.physical()!=underlying) continue
                     if(disableV6) {
@@ -243,10 +233,15 @@ class Tunnel:VpnService() {
                     } else {
                         val valid=cm.getNetworkCapabilities(underlying)?.hasCapability(NET_CAPABILITY_VALIDATED)==true
                         show(live.value.copy(phase=if(valid) Phase.BAD else Phase.LOST))
+                        if(valid && prev.phase==Phase.ON && settings.reconnect) {
+                            // A single failed background probe must not tear down working streams.
+                            delay(3000)
+                            continue
+                        }
                         if(valid && !alpnRetried && node.autoAlpnVariant()!=null) {
                             alpnRetried=true
                             autoAlpn=!autoAlpn
-                            show(Live(Phase.RETRY))
+                            show(live.value.copy(phase=Phase.RETRY,node=node,group=p.id))
                             closeCore(false)
                             continue
                         }
@@ -257,28 +252,30 @@ class Tunnel:VpnService() {
                         if(valid && settings.reconnect) {
                             if(failures==1 && ipv4Only) {
                                 ipv4At=0L
-                                show(Live(Phase.RETRY))
+                                show(live.value.copy(phase=Phase.RETRY,node=node,group=p.id))
                                 closeCore(false)
                                 continue
                             }
-                            if(failures==1) box?.resetNetwork()
+                            if(failures==1 || failures%4==0) runCatching {box?.resetNetwork()}.onFailure {closeCore(false)}
                             if(failures>=2 && settings.failover && p.nodes.size>1 && (lastSwitch==0L || SystemClock.elapsedRealtime()-lastSwitch>45000)) {
-                                val updated=luma.store.data.first()
-                                val alternative=p.nodes.filter {it.id!=node.id}.minByOrNull(updated::rank)?:continue
-                                node=alternative
-                                autoAlpn=updated.useAutoAlpn(node)
-                                alpnRetried=false
-                                ipv4At=updated.cachedV4(node.id)
-                                attempt=SystemClock.elapsedRealtime()
-                                lastSwitch=SystemClock.elapsedRealtime()
-                                show(Live(Phase.CHANGE))
-                                closeCore(false)
-                                failures=0
-                                continue
+                                val alternative=verifiedBackup(p,node,next)
+                                if(cm.physical()!=next) continue
+                                if(alternative!=null) {
+                                    node=alternative.first
+                                    autoAlpn=alternative.second
+                                    alpnRetried=false
+                                    ipv4At=luma.store.data.first().cachedV4(node.id)
+                                    attempt=SystemClock.elapsedRealtime()
+                                    lastSwitch=attempt
+                                    show(Live(Phase.CHANGE,node,p.id))
+                                    closeCore(false)
+                                    failures=0
+                                    continue
+                                }
                             }
                         }
                     }
-                    val changed=withTimeoutOrNull(if(ms>0) 120000L else (5000L shl failures.coerceAtMost(5))) { events.first{it!=seen} }
+                    val changed=withTimeoutOrNull(if(ms>0) 60000L else (3000L shl failures.coerceAtMost(4))) { events.first{it!=seen} }
                     if(changed!=null) seen=changed
                 }
                 if(isActive) stop(false)
@@ -286,6 +283,48 @@ class Tunnel:VpnService() {
             catch(e:Exception) { stop(false,e.hint()) }
         }
         return START_STICKY
+    }
+    private suspend fun checkPath(net:Network,ipv4Only:Boolean):Pair<Int,Boolean>?=coroutineScope {
+        val check=async(Dispatchers.IO) {
+            var network=cm.tunnel()
+            for(i in 1..12) {
+                if(network!=null) break
+                delay(100)
+                network=cm.tunnel()
+            }
+            if(settings.ipv6 && !ipv4Only) {
+                val v6=async {withTimeoutOrNull(3500){probe(network,true)}?:-1}
+                val v4=probe(network,false)
+                val other=v6.await()
+                (if(v4>0) v4 else other) to (v4>0 && other<0)
+            } else probe(network,false) to false
+        }
+        val moved=async {events.first {cm.physical()!=net}}
+        try {
+            select<Pair<Int,Boolean>?> {
+                check.onAwait {it}
+                moved.onAwait {null}
+            }
+        } finally {check.cancel();moved.cancel()}
+    }
+    private suspend fun verifiedBackup(p:Profile,node:Node,net:Network):Pair<Node,Boolean>? {
+        val state=luma.store.data.first()
+        val choices=state.backupCandidates(p,node)
+        if(choices.isEmpty()) return null
+        val results=mutableMapOf<String,Measure>()
+        try {
+            testBatch(luma,net,choices,recovery=true) {n,ms,compat->
+                if(ms!=0) {
+                    val old=state.checks[n.id]?:Measure()
+                    val result=old.record(ms).copy(ipv4At=old.ipv4At,autoAlpn=compat)
+                    synchronized(results) {results[n.id]=result}
+                }
+            }
+        } catch(e:CancellationException) {throw e}
+        catch(_:Exception) {return null}
+        if(cm.physical()!=net) return null
+        val updated=luma.store.updateData {it.withTests(results)}
+        return updated.verifiedChoice(p,node,results)
     }
     private fun startCore(node:Node,p:Profile,ipv4Only:Boolean,autoAlpn:Boolean) {
         val t=SystemClock.elapsedRealtime()

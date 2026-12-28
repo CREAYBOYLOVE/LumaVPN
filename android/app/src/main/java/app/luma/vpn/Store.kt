@@ -22,6 +22,14 @@ import javax.crypto.*
 import javax.crypto.spec.GCMParameterSpec
 import kotlin.math.abs
 
+private val flagPattern=Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}")
+private val countryFlags=java.util.Locale.getISOCountries().map {code->
+    code.map {String(Character.toChars(0x1F1E6+(it-'A')))}.joinToString("")
+}.toSet()
+
+// Only trust an unambiguous country flag on the original subscription entry.
+internal fun Node.countryFlag()=flagPattern.findAll(name).map {it.value}.distinct().singleOrNull()?.takeIf {it in countryFlags}
+
 data class Measure(val ms:Int=0,val last:Long=0,val reliability:Double=.75,val jitter:Int=0,val failures:Int=0,val ipv4At:Long=0,val autoAlpn:Boolean=false) {
     fun recentTest(limit:Long=86400000L)=System.currentTimeMillis()-last in 0L until limit
     fun record(n:Int) = Measure(n,System.currentTimeMillis(),reliability*.7+if(n>0).3 else 0.0,
@@ -68,9 +76,23 @@ data class State(val profiles:List<Profile> = emptyList(),val group:String="",va
         return priority+cost+(1-m.reliability)*500+m.jitter*.6+(if(fresh) m.failures*1200 else 0)-
             (if(remember && last==n.id) 90 else 0)-(if(prefer.isNotBlank() && n.name.contains(prefer,true)) 120 else 0)
     }
+    fun backupCandidates(p:Profile,node:Node):List<Node> {
+        val country=node.countryFlag()?:return emptyList()
+        val profile=current()?.takeIf {it.id==p.id && !it.expired}?:return emptyList()
+        return profile.nodes.filter {n->
+            n.id!=node.id && n.countryFlag()==country &&
+                checks[n.id]?.let {it.ms<0 && it.recentTest(120000)}!=true
+        }.sortedBy(::rank).take(2)
+    }
+    fun verifiedChoice(p:Profile,node:Node,results:Map<String,Measure>):Pair<Node,Boolean>? {
+        val winner=backupCandidates(p,node).firstOrNull {(results[it.id]?.ms?:0)>0}?:return null
+        return winner to results.getValue(winner.id).autoAlpn
+    }
     fun pick(skip:String=""):Node? {
         val list=current()?.nodes?:return null
-        return list.firstOrNull { it.id==selected && it.id!=skip } ?: list.filter {it.id!=skip}.minByOrNull(::rank)
+        list.firstOrNull { it.id==selected && it.id!=skip }?.let {return it}
+        val country=if(remember) list.firstOrNull {it.id==last}?.countryFlag() else null
+        return list.filter {it.id!=skip && (country==null || it.countryFlag()==country)}.minByOrNull(::rank)
     }
     fun editProfile(id:String,delete:Boolean):State {
         val next=if(delete) profiles.filterNot {it.id==id}

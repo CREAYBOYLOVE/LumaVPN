@@ -5,9 +5,10 @@ import android.content.Intent
 import android.net.*
 import android.os.*
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -45,6 +46,11 @@ fun MainActivity.modify(restart:Boolean=false,edit:(State)->State) {
     var valid by remember {mutableStateOf(false)}
     var options by remember {mutableStateOf(false)}
     var detail by remember {mutableStateOf<Node?>(null)}
+    var sharing by remember {mutableStateOf<List<Node>?>(null)}
+    var selecting by remember {mutableStateOf(false)}
+    var picked by remember(search,group,filter,proto,place,valid,selecting) {mutableStateOf(emptySet<String>())}
+    fun toggle(id:String) {picked=if(id in picked) picked-id else picked+id}
+    BackHandler(selecting && sharing==null && !options){selecting=false}
     val test=a.latency
     val all=remember(s.profiles){s.profiles.filterNot {it.paused}.flatMap {p->p.nodes.map { p to it } }}
     val shown=remember(s,search,group,filter,sort,proto,place,valid) {
@@ -68,47 +74,74 @@ fun MainActivity.modify(restart:Boolean=false,edit:(State)->State) {
             listOf(tr("全部","All"),tr("收藏","Stars"),tr("最近","Recent"),tr("未通过","Failed")).forEachIndexed {i,t->FilterChip(filter==i,{filter=i},{Text(t)})}
             if(test.busy) TextButton({test.cancel()}){Text("取消测速")}
         }
-        Surface(color=neutral,shape=round) {
+        if(selecting) {
+            val visible=remember(shown){shown.map {it.second}.distinctBy {it.id}}
+            val chosen=remember(visible,picked){visible.filter {it.id in picked}}
+            val full=chosen.size==visible.size
+            Surface(color=neutral,shape=round) {
+                Row(Modifier.fillMaxWidth().padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.SpaceBetween) {
+                    TextButton({selecting=false}){Text("取消")}
+                    TextButton({picked=if(full) emptySet() else visible.map {it.id}.toSet()},enabled=visible.isNotEmpty()){Text(if(full) "清空" else "全选")}
+                    Button({sharing=chosen},enabled=chosen.isNotEmpty()) {
+                        Icon(Icons.Outlined.Share,null,Modifier.size(18.dp))
+                        Text("  分享 ("+chosen.size+")")
+                    }
+                }
+            }
+        } else Surface(color=neutral,shape=round) {
             Entry(Icons.Outlined.AutoAwesome,tr("自动优选","Automatic"),s.current()?.name?:tr("请先添加订阅","Import a profile"),end={if(s.selected=="") Icon(Icons.Outlined.Check,null,tint=blue)}) {
                 a.modify(true){it.copy(selected="",group=group.ifBlank {it.group})}
             }
         }
         if(test.busy) {
-            Small("  HTTPS 测速  ${test.measured.size} / ${test.pending.size}  ·  已通过 ${test.measured.values.count {it.ms>0}}")
+            Small("  检测中 ${test.running.size}  ·  完成 ${test.measured.size} / ${test.pending.size}  ·  通过 ${test.measured.values.count {it.ms>0}}")
             LinearProgressIndicator(progress={test.measured.size.toFloat()/test.pending.size.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth())
         } else {
             val passed=remember(shown,s.stats,s.checks) {
                 shown.count { (_,n)->(s.latestCheck(n.id)?.ms?:0)>0 }
             }
-            Small("  "+shown.size+" 个节点  ·  HTTPS 通过 $passed  ·  点按重测")
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    Small("  "+shown.size+" 个节点  ·  HTTPS 通过 $passed"+if(selecting) "  ·  点按勾选" else "  ·  点按重测")
+                }
+                if(!selecting) TextButton({selecting=true},enabled=shown.isNotEmpty()){Text("多选")}
+            }
         }
-        LazyColumn {
+        LazyVerticalGrid(GridCells.Adaptive(396.dp),horizontalArrangement=Arrangement.spacedBy(24.dp)) {
             items(shown,key={it.first.id+it.second.id}) {(p,n)->
                 val active=v.node?.id==n.id && v.group==p.id
                 val selected=s.selected==n.id && s.current()?.id==p.id
-                Row(Modifier.fillMaxWidth().combinedClickable(onClick={
-                    a.modify(true){it.copy(selected=n.id,group=p.id)}
-                    a.message(if(v.active) "正在切换节点" else "已选中节点")
-                },onLongClick={detail=n}).padding(vertical=11.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    if(active||selected) Icon(Icons.Outlined.CheckCircle,null,tint=if(active) mint else blue,modifier=Modifier.size(18.dp))
-                    Title(s.label(n),(if(active) "当前 · " else "")+p.name.take(14)+" · "+n.type.uppercase())
-                    val m=test.measured[n.id]?.takeIf {test.busy}?:s.stats[n.id]
-                    val waiting=n.id in test.pending && n.id !in test.measured
-                    Column(Modifier.clickable {if(!test.busy) test.start(listOf(n))}.heightIn(min=48.dp).widthIn(min=58.dp),
-                        horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.Center) {
-                        if(waiting) Text(if(n.id in test.running) "检测中" else "排队中",color=blue,fontSize=12.sp)
-                        else {
-                            Text(delayText(m),color=when {m==null->gray;m.ms<0->red;else->mint},fontSize=13.sp,fontWeight=FontWeight.SemiBold)
-                            if(m!=null) Text(testStamp(m,s.checks[n.id],test.busy && n.id in test.measured),fontSize=10.sp,color=gray)
+                Column {
+                    Row(Modifier.fillMaxWidth().combinedClickable(onClick={
+                        if(selecting) {toggle(n.id);return@combinedClickable}
+                        a.modify(true){it.copy(selected=n.id,group=p.id)}
+                        a.message(if(v.active) "正在切换节点" else "已选中节点")
+                    },onLongClick={if(selecting) toggle(n.id) else detail=n}).padding(vertical=11.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        if(selecting) Checkbox(n.id in picked,null)
+                        else if(active||selected) Icon(Icons.Outlined.CheckCircle,null,tint=if(active) mint else blue,modifier=Modifier.size(18.dp))
+                        Title(s.label(n),(if(active) "当前 · " else "")+p.name.take(14)+" · "+n.type.uppercase())
+                        val m=test.measured[n.id]?.takeIf {test.busy}?:s.stats[n.id]
+                        val waiting=n.id in test.pending && n.id !in test.measured
+                        Column(Modifier.clickable {if(selecting) toggle(n.id) else if(!test.busy) test.start(listOf(n))}.heightIn(min=48.dp).widthIn(min=58.dp),
+                            horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.Center) {
+                            if(waiting) Text(if(n.id in test.running) "检测中" else "排队中",color=blue,fontSize=12.sp)
+                            else {
+                                Text(delayText(m),color=when {m==null->gray;m.ms<0->red;else->mint},fontSize=13.sp,fontWeight=FontWeight.SemiBold)
+                                if(m!=null) Text(testStamp(m,s.checks[n.id],test.busy && n.id in test.measured),fontSize=10.sp,color=gray)
+                            }
+                        }
+                        if(!selecting) Action(Icons.Outlined.Share,"分享节点"){sharing=listOf(n)}
+                        if(!selecting) Action(if(n.id in s.favorites) Icons.Outlined.Star else Icons.Outlined.StarBorder,"收藏",if(n.id in s.favorites) Color(0xFFF59E0B) else gray) {
+                            a.modify {it.copy(favorites=if(n.id in it.favorites) it.favorites-n.id else it.favorites+n.id)}
                         }
                     }
-                    Action(if(n.id in s.favorites) Icons.Outlined.Star else Icons.Outlined.StarBorder,"收藏",if(n.id in s.favorites) Color(0xFFF59E0B) else gray) {
-                        a.modify {it.copy(favorites=if(n.id in it.favorites) it.favorites-n.id else it.favorites+n.id)}
-                    }
+                    HorizontalDivider()
                 }
-                HorizontalDivider()
             }
-            if(shown.isEmpty()) item {Spacer(Modifier.height(30.dp));Small("没有匹配节点，请检查筛选条件或添加订阅")}
+            if(shown.isEmpty()) item(span={GridItemSpan(maxLineSpan)}) {
+                Box(Modifier.padding(top=30.dp),contentAlignment=Alignment.Center) {Small("没有匹配节点，请检查筛选条件或添加订阅")}
+            }
         }
     }
     if(options) Pop("筛选与排序",{options=false}) {
@@ -127,9 +160,9 @@ fun MainActivity.modify(restart:Boolean=false,edit:(State)->State) {
         FilterChip(valid,{valid=!valid},{Text("隐藏未通过")})
         Ok("显示结果"){options=false}
     }
+    sharing?.let {ShareDialog(a,it){sharing=null}}
     detail?.let {n->
         var name by remember {mutableStateOf(s.label(n))}
-        var confirm by remember {mutableStateOf(false)}
         Pop("节点详情",{detail=null}) {
             Small(n.type.uppercase()+"   ·   "+if(s.hide) "地址已隐藏" else n.host+":"+n.port)
             val latest=s.stats[n.id]
@@ -145,19 +178,16 @@ fun MainActivity.modify(restart:Boolean=false,edit:(State)->State) {
             Field(name,"显示名称"){name=it}
             Ok("保存名称",name.isNotBlank()){a.modify {it.copy(names=it.names+(n.id to name.trim()))};detail=null}
             TextButton({test.start(listOf(n));detail=null},enabled=!test.busy){Text("重新检测 HTTPS 延迟")}
-            if(n.link.isNotBlank()) {
-                if(confirm) Small("链接包含密码或密钥，其他应用可能读取剪贴板。",red)
-                TextButton({if(confirm){a.copy(n.link);detail=null}else confirm=true}) { Text(if(confirm) "确认复制" else "复制节点链接") }
-            } else Small("该节点没有原始分享链接")
+            TextButton({detail=null;sharing=listOf(n)}){Text("分享节点")}
         }
     }
 }
 @Composable fun Profiles(a:MainActivity,s:State) {
     var edit by remember {mutableStateOf<Profile?>(null)}
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
+    LazyVerticalGrid(if(s.profiles.size<2) GridCells.Fixed(1) else GridCells.Adaptive(396.dp),
+        Modifier.fillMaxSize().padding(horizontal=20.dp),horizontalArrangement=Arrangement.spacedBy(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
         if(s.profiles.isEmpty()) item {
-            Spacer(Modifier.height(70.dp))
-            Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.fillMaxWidth().padding(top=70.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)) {
                 Icon(Icons.Outlined.Layers,null,Modifier.size(50.dp),tint=blue)
                 Head(tr("尚未添加订阅","No profiles yet"))
                 Small(tr("添加服务商提供的链接、二维码或文件","Import a link, QR code or file"))
@@ -185,7 +215,11 @@ fun MainActivity.modify(restart:Boolean=false,edit:(State)->State) {
                 }
             }
         }
-        if(s.profiles.isNotEmpty()) item {Ok(tr("添加订阅","Add profile")){a.dialog="add"};Spacer(Modifier.height(18.dp))}
+        if(s.profiles.isNotEmpty()) item(span={GridItemSpan(maxLineSpan)}) {
+            Box(Modifier.padding(bottom=18.dp),contentAlignment=Alignment.Center) {
+                Box(Modifier.widthIn(max=520.dp)) {Ok(tr("添加订阅","Add profile")){a.dialog="add"}}
+            }
+        }
     }
     edit?.let {p->
         var name by remember {mutableStateOf(p.name)}

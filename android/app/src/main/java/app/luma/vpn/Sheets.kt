@@ -155,6 +155,12 @@ import java.util.concurrent.atomic.AtomicBoolean
     DisposableEffect(Unit){onDispose {release()}}
     Pop("扫描二维码",{a.dialog=""}) {
         AndroidView(modifier=Modifier.fillMaxWidth().height(310.dp),factory={c->SurfaceView(c).apply {
+            fun orient(camera:Camera) {
+                val info=Camera.CameraInfo()
+                Camera.getCameraInfo(0,info)
+                val degrees=(display?.rotation?:0)*90
+                camera.setDisplayOrientation((info.orientation-degrees+360)%360)
+            }
             holder.addCallback(object:SurfaceHolder.Callback {
                 override fun surfaceCreated(h:SurfaceHolder) {
                     runCatching {
@@ -163,7 +169,7 @@ import java.util.concurrent.atomic.AtomicBoolean
                         val p=camera.parameters
                         if("continuous-picture" in p.supportedFocusModes.orEmpty()) p.focusMode="continuous-picture"
                         camera.parameters=p
-                        camera.setDisplayOrientation(90)
+                        orient(camera)
                         camera.setPreviewDisplay(h)
                         val size=p.previewSize
                         camera.setPreviewCallback {data,_->
@@ -176,7 +182,7 @@ import java.util.concurrent.atomic.AtomicBoolean
                         camera.startPreview()
                     }.onFailure {release();a.message("摄像头不可用，请从相册选择")}
                 }
-                override fun surfaceChanged(h:SurfaceHolder,f:Int,w:Int,v:Int) {}
+                override fun surfaceChanged(h:SurfaceHolder,f:Int,w:Int,v:Int) {cam?.let {runCatching {orient(it)}}}
                 override fun surfaceDestroyed(h:SurfaceHolder) {release()}
             })
         }})

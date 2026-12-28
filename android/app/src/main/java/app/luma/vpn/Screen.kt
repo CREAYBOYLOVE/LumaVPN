@@ -37,7 +37,7 @@ val red=Color(0xFFE02A41)
 val wash=Color(0xFFF0F5FF)
 val line=Color(0xFFE1E9F6)
 val round=RoundedCornerShape(20.dp)
-private fun Modifier.suitHeader()=drawBehind {
+internal fun Modifier.suitHeader()=drawBehind {
     val w=size.width
     val h=size.height
     drawRect(navy)
@@ -92,6 +92,11 @@ fun region(n:Node)=Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}").find(n.name)?.value?:""
     }
 }
 @Composable fun Screen(a:MainActivity) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        AppContent(a,wide=maxWidth>=840.dp && maxHeight>=440.dp)
+    }
+}
+@Composable private fun AppContent(a:MainActivity,wide:Boolean) {
     val data by a.luma.state.collectAsStateWithLifecycle()
     val loadFailed by a.luma.loadFailed.collectAsStateWithLifecycle()
     val s=data?:State()
@@ -109,7 +114,7 @@ fun region(n:Node)=Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}").find(n.name)?.value?:""
             val titles=if(s.english) listOf("Home","Nodes","Profiles","Settings") else listOf("首页","节点","订阅","设置")
             val icons=listOf(Icons.Outlined.Home,Icons.Outlined.Hub,Icons.Outlined.Layers,Icons.Outlined.Settings)
             Scaffold(snackbarHost={SnackbarHost(snackbar)},bottomBar={
-                Column {
+                if(!wide) Column {
                     HorizontalDivider(color=if(dark) neutral else line)
                     NavigationBar(containerColor=colors.surface,tonalElevation=0.dp) {
                         titles.forEachIndexed {i,t->
@@ -119,7 +124,7 @@ fun region(n:Node)=Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}").find(n.name)?.value?:""
                     }
                 }
             }) { padding->
-                Column(Modifier.padding(padding).fillMaxSize().widthIn(max=680.dp)) {
+                Column(Modifier.padding(padding).fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().height(66.dp).suitHeader().padding(start=20.dp,end=12.dp),verticalAlignment=Alignment.CenterVertically) {
                         Image(painterResource(R.drawable.logo),null,Modifier.size(36.dp))
                         Spacer(Modifier.width(11.dp))
@@ -133,15 +138,52 @@ fun region(n:Node)=Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}").find(n.name)?.value?:""
                         TextButton({a.luma.load()}) {Text("重新读取")}
                     }
                     else if(data==null) Box(Modifier.fillMaxSize(),Alignment.Center) {CircularProgressIndicator()}
-                    else when(a.page) {
-                        0->Home(a,s,v)
-                        1->Nodes(a,s,v)
-                        2->Profiles(a,s)
-                        3->Preferences(a,s,v)
+                    else Row(Modifier.fillMaxSize()) {
+                        if(wide) {
+                            NavigationRail(Modifier.width(104.dp),containerColor=colors.surface,windowInsets=WindowInsets(0)) {
+                                Spacer(Modifier.height(12.dp))
+                                titles.forEachIndexed {i,t->
+                                    NavigationRailItem(a.page==i,{a.page=i},icon={Icon(icons[i],null)},label={Text(t,fontSize=13.sp)},
+                                        colors=NavigationRailItemDefaults.colors(selectedIconColor=Color.White,selectedTextColor=colors.primary,indicatorColor=scarlet,unselectedIconColor=gray,unselectedTextColor=gray))
+                                }
+                            }
+                            VerticalDivider()
+                        }
+                        Box(Modifier.weight(1f).fillMaxHeight(),contentAlignment=Alignment.TopCenter) {
+                            Box(Modifier.widthIn(max=if(wide) 1100.dp else 680.dp).fillMaxSize().padding(top=if(wide && a.page!=0) 16.dp else 0.dp)) {
+                                when(a.page) {
+                                    0->Home(a,s,v)
+                                    1->Nodes(a,s,v)
+                                    2->Profiles(a,s)
+                                    3->Preferences(a,s,v)
+                                }
+                            }
+                        }
                     }
                 }
             }
             Sheets(a,s,v)
+        }
+    }
+}
+// Measure the available window, including split-screen and freeform windows.
+@Composable fun PairedContent(modifier:Modifier,center:Boolean=false,first:@Composable ()->Unit,second:@Composable ()->Unit) {
+    BoxWithConstraints(modifier) {
+        val scroll=rememberScrollState()
+        if(maxWidth>=780.dp) {
+            Row(Modifier.fillMaxWidth().verticalScroll(scroll).heightIn(min=maxHeight).padding(horizontal=20.dp),
+                horizontalArrangement=Arrangement.spacedBy(32.dp),
+                verticalAlignment=if(center) Alignment.CenterVertically else Alignment.Top) {
+                Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally) {first()}
+                Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally) {second()}
+            }
+        } else {
+            Column(Modifier.fillMaxWidth().verticalScroll(scroll).heightIn(min=maxHeight),
+                verticalArrangement=if(center && maxWidth>=540.dp) Arrangement.Center else Arrangement.Top,
+                horizontalAlignment=if(center) Alignment.CenterHorizontally else Alignment.Start) {
+                first()
+                second()
+            }
         }
     }
 }
@@ -153,16 +195,22 @@ fun region(n:Node)=Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}").find(n.name)?.value?:""
     val color=if(connected) mint else if(warn) red else blue
     val plain=s.mode==2 && !v.active
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val top=((maxHeight-460.dp)*.13f).coerceIn(10.dp,54.dp)
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=22.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+        val tablet=maxWidth>=600.dp
+        val diameter=when {
+            tablet && maxHeight>=480.dp -> 246.dp
+            maxHeight>=620.dp -> (maxWidth*.54f).coerceIn(192.dp,224.dp)
+            else -> 192.dp
+        }
+        val top=if(tablet) 20.dp else ((maxHeight-460.dp)*.13f).coerceIn(10.dp,54.dp)
+        PairedContent(Modifier.fillMaxSize().padding(horizontal=22.dp),center=true,first={
             Spacer(Modifier.height(top))
-            Box(Modifier.fillMaxWidth().height(208.dp),Alignment.TopCenter) {
-                Box(Modifier.size(192.dp).shadow(14.dp,CircleShape,ambientColor=blue,spotColor=blue)
+            Box(Modifier.fillMaxWidth().height(diameter+16.dp),Alignment.TopCenter) {
+                Box(Modifier.size(diameter).shadow(14.dp,CircleShape,ambientColor=blue,spotColor=blue)
                     .background(navy,CircleShape).border(5.dp,color,CircleShape)
                     .clip(CircleShape).clickable {a.connect()},Alignment.Center) {
-                    Image(painterResource(R.drawable.logo),"连接或断开",Modifier.size(168.dp).clip(CircleShape))
+                    Image(painterResource(R.drawable.logo),"连接或断开",Modifier.size(diameter-24.dp).clip(CircleShape))
                 }
-                if(spinning && s.motion) CircularProgressIndicator(Modifier.size(192.dp),color=Color.White,strokeWidth=4.dp)
+                if(spinning && s.motion) CircularProgressIndicator(Modifier.size(diameter),color=Color.White,strokeWidth=4.dp)
                 Box(Modifier.align(Alignment.BottomCenter).size(54.dp).shadow(4.dp,CircleShape)
                     .background(color,CircleShape).border(3.dp,Color.White,CircleShape).clip(CircleShape)
                     .clickable {a.connect()},Alignment.Center) {
@@ -186,13 +234,16 @@ fun region(n:Node)=Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}").find(n.name)?.value?:""
                 spinning->tr("点按电源取消","Tap power to cancel")
                 else->tr("未连接","Disconnected")
             })
+            if(connected && s.selected.isNotEmpty() && n!=null && s.selected!=n.id) Small("已切换到同国备用节点")
+            if(v.phase==Phase.BAD && s.reconnect) Small(if(!s.failover || n?.countryFlag()==null) "正在重试原节点，不会自动换区" else "正在恢复连接，仅尝试同国备用节点")
             if(connected && v.autoAlpn) Small(tr("AnyTLS 兼容连接 · 证书校验已保留","AnyTLS compatibility · certificate checks retained"))
             if(connected && v.ipv4Only) Small(tr("当前线路 IPv6 不通，已使用 VPN 内的 IPv4","IPv6 unavailable · IPv4 over VPN"))
             if(warn) Row {
                 TextButton({if(v.active) a.command(SWITCH) else a.connect()}) {Text("重试")}
                 TextButton({a.page=1}){Text("切换节点")}
             }
-            Spacer(Modifier.height(top.coerceAtMost(56.dp)))
+            Spacer(Modifier.height(if(tablet && maxWidth<824.dp) 48.dp else top))
+        }) {
             Surface(shape=round,color=neutral,modifier=Modifier.fillMaxWidth()) {
                 Row(Modifier.clickable {if(n==null) a.dialog="add" else a.page=1}.padding(17.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
                     Box(Modifier.size(42.dp).background(blue.copy(alpha=.09f),CircleShape),Alignment.Center) {
@@ -240,7 +291,7 @@ fun region(n:Node)=Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}").find(n.name)?.value?:""
 val modes=listOf("全局代理","智能分流","直连")
 @Composable fun Pop(title:String,close:()->Unit,body:@Composable ColumnScope.()->Unit) {
     Dialog(onDismissRequest=close) {
-        Surface(shape=round,color=MaterialTheme.colorScheme.surface) {
+        Surface(modifier=Modifier.widthIn(max=540.dp),shape=round,color=MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 Head(title);body()
                 TextButton(close,Modifier.align(Alignment.End)){Text(tr("关闭","Close"))}

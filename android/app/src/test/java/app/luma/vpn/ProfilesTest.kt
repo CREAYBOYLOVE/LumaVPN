@@ -1,6 +1,10 @@
 package app.luma.vpn
 
 import java.util.Base64
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Test
 import org.junit.Assert.*
 
@@ -48,6 +52,31 @@ class ProfilesTest {
         val p=parse((1..1000).joinToString("\n"){"socks5://127.0.0.1:"+it+"#测试"})
         assertEquals(1000,p.nodes.size)
         assertEquals(1000,p.nodes.map {it.id}.distinct().size)
+    }
+    @Test fun backupStaysWithinOriginalCountryAndProfile() {
+        val p=parse(listOf("🇯🇵 A","🇺🇸 B","🇯🇵 C","🇯🇵 D").mapIndexed {i,name->
+            "anytls://sample@n$i.example.test:443#$name"
+        }.joinToString("\n"))
+        val (a,b,c,d)=p.nodes
+        val state=State().add(p).copy(selected=a.id,names=mapOf(b.id to "🇯🇵"))
+            .recordProxy(b.id,5).recordProxy(c.id,100).recordProxy(d.id,200)
+        assertEquals(c,state.backupCandidates(p,a).firstOrNull())
+        assertNull(state.verifiedChoice(p,a,mapOf(b.id to Measure(1),c.id to Measure(-1))))
+        assertEquals(d to true,state.verifiedChoice(p,a,mapOf(b.id to Measure(1),d.id to Measure(200,autoAlpn=true))))
+        assertNull(state.copy(profiles=listOf(p.copy(nodes=listOf(a,b)))).backupCandidates(p,a).firstOrNull())
+        assertNull(state.backupCandidates(p,a.copy(name="unknown")).firstOrNull())
+        assertNull(state.backupCandidates(p,a.copy(name="🇯🇵 → 🇺🇸")).firstOrNull())
+        assertEquals(d,state.recordProxy(c.id,-1).backupCandidates(p,a).firstOrNull())
+        assertNull(state.recordProxy(c.id,-1).recordProxy(d.id,-1).backupCandidates(p,a).firstOrNull())
+        assertNull(state.backupCandidates(p.copy(id="other"),a).firstOrNull())
+    }
+    @Test fun automaticReconnectKeepsLastCountry() {
+        val p=parse("anytls://sample@a.example.test:443#🇫🇷 A\nanytls://sample@b.example.test:443#🇺🇸 B\nanytls://sample@c.example.test:443#🇫🇷 C")
+        val (a,b,c)=p.nodes
+        val s=State().add(p).recordProxy(b.id,1).recordProxy(c.id,260).recordProxy(a.id,320).recordProxy(a.id,-1)
+        assertEquals(c,s.pick())
+        assertEquals(b,s.copy(selected=b.id).pick())
+        assertEquals(b,s.copy(remember=false).pick())
     }
     @Test fun preferValidatedWifiOverMobileWhenVpnIsDefault() {
         val mobile=networkRank(true,false,false,false)
@@ -97,10 +126,28 @@ class ProfilesTest {
         assertEquals(0L,s.recordProxy("first",-1).cachedV4("first",1001L))
         assertEquals(0L,Vault.gson.fromJson("{}",State::class.java).cachedV4("first"))
     }
+    @Test fun fiftySameHostTestsCanRunTogether()=runBlocking {
+        // No request leaves the test process. Hold each call until all 50 have started.
+        val gate=java.util.concurrent.CountDownLatch(50)
+        val client=tester.newBuilder().addInterceptor {chain->
+            gate.countDown()
+            val ready=gate.await(4,java.util.concurrent.TimeUnit.SECONDS)
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(if(ready) 204 else 503).message("test").body("".toResponseBody()).build()
+        }.build()
+        val calls=(1..50).map {i->async {
+            val req=okhttp3.Request.Builder().url("https://example.test:"+(21000+i)+"/generate_204").build()
+            client.newCall(req).is204()
+        }}
+        assertTrue(calls.awaitAll().all {it})
+        assertTrue(TEST_LIMIT>=50)
+    }
     @Test fun everyProtocolUsesIsolatedProxyRoutes() {
         val nodes=parse("$link\nhy2://sample@example.test:443\ntuic://$id:sample@example.test:8443").nodes
         assertEquals(3,nodes.size)
         val root=org.json.JSONObject(testConfig(nodes,(21000..21005).toList()))
+        val backup=org.json.JSONObject(testConfig(nodes,(21000..21005).toList(),recovery=true))
+        assertNotEquals(root.getJSONObject("experimental").toString(),backup.getJSONObject("experimental").toString())
         assertEquals(3,root.getJSONArray("outbounds").length())
         val rules=root.getJSONObject("route").getJSONArray("rules")
         for(i in 0..5) {

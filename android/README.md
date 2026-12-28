@@ -1,31 +1,52 @@
-# 轻连 · Luma VPN for Android
+# 轻连 Android 构建说明
 
-This Android client is based on [Hiddify Core v5.9.15](https://github.com/hiddify/hiddify-core/tree/v5.9.15) at 4e5a9a357003d0a995360586702fd24c53042e3f. Credit to Hiddify, the sing-box maintainers and their contributors. This independent personal project has no upstream endorsement. See the [original license](https://github.com/hiddify/hiddify-core/blob/v5.9.15/LICENSE.md) and ../LICENSE.md for GPL v3 and the upstream additional conditions, including non-commercial use, attribution and share-alike. The new Android source is provided on the same terms.
+[项目首页](../README.md) · [上游源码和版本](../docs/ORIGINS.md) · [验证范围](../docs/TESTING.md)
 
-轻连 1.0.9 使用官方 hiddify-lib-android.tar.gz 内的 AAR。新增 Kotlin、Compose 界面、VpnService 平台适配、加密 DataStore、订阅解析、快捷操作和测试。没有修改 Go 内核。未复制 Hiddify App 的 Flutter 客户端。完整交付包含 AAR，Git 开发分支不追踪该二进制文件。
+## 构建环境
 
-## 1.0.9 · AnyTLS 兼容重试
+使用 JDK 17、Android SDK Platform 36 和仓库内的 Gradle 8.13 Wrapper。工程使用 Android Gradle Plugin 8.13.0 和 Kotlin 2.2.10。配置 JAVA_HOME、ANDROID_HOME 和 PATH，首次构建需要联网下载依赖。这里的命令在本目录执行。
 
-部分订阅仅为 AnyTLS 指定 h3，服务端可能拒绝这组 ALPN 参数。节点测速先使用原配置。只有原请求未通过且 ALPN 列表仅含 h3，才会用临时副本移除此项限制再试一次。不会改写订阅、分享链接、服务端名称或证书校验。带 REALITY、ECH 的配置以及其他协议不参与此兼容逻辑。
+## 准备内核
 
-兼容请求也必须通过 HTTPS 204 检查。通过后显示「兼容」，24 小时内可优先使用该方式连接。连接验证失败且底层网络可用时，同一节点可切换配置再验证一次。失败仍按原有策略处理。手动测速会重新从原参数开始。兼容重试会增加部分失败线路的等待时间和流量。
+如果下载的是 Release 附件 `LumaVPN-Android-1.0.14-Source.zip`，其中已经包含 `app/libs/hiddify-core.aar`，可以跳到下一步。
 
-## 1.0.8 · 稳定性修复
+从 Git 仓库或 GitHub 自动生成的源码包构建时，先运行 [Get-Core.ps1](Get-Core.ps1)。需要 PowerShell 和 tar。脚本下载 Hiddify Core v5.9.15 官方 Android 归档，分别校验归档和 AAR。
 
-检测异常会暂时降低自动优选权重，保留上一次有效的 HTTPS 记录。节点和订阅统计只计入最近 24 小时内最新一次有效的 HTTPS 检测，超过时限或旧版来源不明的结果标为历史。已连接时，周期联网验证成功会更新当前节点的检测时间与延迟。其他节点仍按需测速。
+~~~powershell
+pwsh ./Get-Core.ps1
+Get-FileHash ./app/libs/hiddify-core.aar -Algorithm SHA256
+~~~
 
-订阅下载完成后重新核对旧配置和目标地址。已删除或已变更的订阅不会被旧任务覆盖。若当前订阅被暂停、删除或当前节点被更新移除，服务会停止并提示重新选择，避免自动使用其他服务商。需要断开后仍阻止直连时，请事先在 Android 系统设置中开启始终开启的 VPN 和阻止非 VPN 连接。
+预期 AAR 摘要为 `EB965894552631C3C4102EE5A732B61F7FE8EE19F511BD682AB09F063EE75460`。校验不一致时请检查下载来源。
 
-## 1.0.7 · 红蓝蛛网主题
+## 测试与调试
 
-首页、图标、导航和列表采用红蓝配色。节点页右上角对筛选结果进行 HTTPS 实测，点单行的延迟可以重测。应用按节点去重，最多同时检测四条线路，逐条显示结果。点叉号取消，已完成的结果会保留。切换页面不会终止测速，关闭活动会取消未完成部分。
+用 Android Studio 打开本目录，或在 Windows PowerShell 中执行以下命令。
 
-测试通过 Hiddify Core 的独立出站发起，使用本机回环上的固定目标转发，未创建额外 VPN 或开放通用代理。请求经过各自的代理访问 cp.cloudflare.com 或 www.google.com 的 HTTPS 204 检测地址。每个目标限时五秒，第一个成功即停止。毫秒数是成功请求耗时，包含连接、TLS 和响应，不含排队和内核启动。检测不会连续在后台循环耗电。
+~~~powershell
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+~~~
 
-“未测速”表示还没有记录，“未通过”表示本轮没有拿到有效的 HTTPS 204，可能受节点、网络、认证或检测站点影响。“检测异常”表示检测环境或配置启动失败。旧版未区分来源的记录显示“历史”。测速成功只反映本次代理链路，不保证完整 VPN 路由、DNS 和所有网站都可用。
+在 macOS 或 Linux 上使用 `./gradlew` 替换 `.\gradlew.bat`。调试版包名为 `app.luma.vpn.debug`，产物位于 `app/build/outputs/apk/debug/`。如需运行 `:app:connectedDebugAndroidTest`，请在隔离的测试设备上为调试版授予通知和 VPN 权限。仪器测试会改写调试版配置并操作隧道。
 
-## Build
+## 本地签名构建
 
-Use JDK 17, Android SDK 36 and the Gradle 8.13 wrapper from this directory. Set ANDROID_HOME, JAVA_HOME and PATH. Run `./gradlew testDebugUnitTest assembleDebug`. For signed release set LUMA_STORE to an absolute keystore path with alias luma, LUMA_PASSWORD to its password, then run `./gradlew assembleRelease`. Do not commit private credentials. Use a disposable emulator with notification and system VPN consent granted to the debug app for the service tests in `./gradlew connectedDebugAndroidTest`.
+通过本机环境变量提供 `LUMA_STORE` 和 `LUMA_PASSWORD`。前者是签名库的绝对路径，别名为 `luma`。工程按相同密码读取签名库和私钥。请在本地妥善备份，不要把密钥、口令或真实配置提交到仓库。
 
-If using the Git checkout, restore the official core binary with `pwsh ./Get-Core.ps1`. Verify the AAR SHA-256 EB965894552631C3C4102EE5A732B61F7FE8EE19F511BD682AB09F063EE75460. No server or personal subscription is included.
+~~~powershell
+.\gradlew.bat :app:assembleRelease
+~~~
+
+检查 `app/build/outputs/apk/release/` 中的 ARM64、ARM32、x86_64 和通用包。发布前使用 Android SDK 的 `apksigner verify --print-certs` 校验签名。自行签名的版本不能直接覆盖官方发布的不同签名版本，日常开发建议使用调试版。
+
+## 阅读代码
+
+| 模块 | 入口文件 |
+| --- | --- |
+| 首页、平板布局、节点列表和设置 | Screen.kt、Lists.kt、SettingsPage.kt |
+| 导入、二维码与合并分享 | MainActivity.kt、Sheets.kt、Profiles.kt、NodeShare.kt、ShareDialog.kt |
+| VPN 服务、路由与内核接入 | Tunnel.kt、Engine.kt |
+| 并发测速和连通性 | Latency.kt、Tunnel.kt |
+| 本地加密、订阅更新与选线 | Store.kt、Actions.kt |
+
+[Android 源码](app/src/main/java/app/luma/vpn/) · [JVM 测试](app/src/test/java/app/luma/vpn/) · [Android 仪器测试](app/src/androidTest/java/app/luma/vpn/)
