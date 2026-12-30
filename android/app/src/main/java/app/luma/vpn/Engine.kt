@@ -8,6 +8,8 @@ import com.hiddify.core.libbox.NetworkInterface as Net
 import java.net.NetworkInterface
 import java.net.URI
 import java.security.KeyStore
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.util.Base64
 import org.json.*
 
@@ -52,6 +54,19 @@ fun strings(values:List<String>)=object:StringIterator {
     override fun hasNext()=it.hasNext()
     override fun next()=it.next()
 }
+// Some servers omit the R46 cross-certificate. Only bridge to an existing system trust anchor.
+internal fun r46Bridge(roots:List<X509Certificate>):X509Certificate?=runCatching {
+    val cross=AndroidPlatform::class.java.getResourceAsStream("/sectigo-r46-usertrust.pem")?.use {
+        CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate
+    }?:return null
+    if(roots.any {it.subjectX500Principal==cross.subjectX500Principal}) return null
+    val parent=roots.firstOrNull {it.subjectX500Principal==cross.issuerX500Principal}?:return null
+    parent.checkValidity()
+    cross.checkValidity()
+    cross.verify(parent.publicKey)
+    cross
+}.getOrNull()
+
 open class AndroidPlatform(val cm:ConnectivityManager):PlatformInterface,CommandServerHandler {
     override fun openTun(options:TunOptions):Int=error("No tunnel for delay tests")
     override fun serviceStop() {}
@@ -100,9 +115,13 @@ open class AndroidPlatform(val cm:ConnectivityManager):PlatformInterface,Command
     }
     override fun systemCertificates():StringIterator {
         val ks=KeyStore.getInstance("AndroidCAStore").apply {load(null)}
-        return strings(ks.aliases().toList().mapNotNull { alias->ks.getCertificate(alias)?.let {
+        val certs=ks.aliases().toList().mapNotNull {alias->
+            (ks.getCertificate(alias) as? X509Certificate)?.let {alias to it}
+        }
+        val bridge=r46Bridge(certs.filter {it.first.startsWith("system:")}.map {it.second})
+        return strings((certs.map {it.second}+listOfNotNull(bridge)).map {
             "-----BEGIN CERTIFICATE-----\n"+Base64.getEncoder().encodeToString(it.encoded)+"\n-----END CERTIFICATE-----\n"
-        } })
+        })
     }
     override fun findConnectionOwner(p:Int,a:String,b:Int,c:String,d:Int):ConnectionOwner=throw UnsupportedOperationException()
     override fun includeAllNetworks()=false

@@ -4,22 +4,27 @@
 
 <p align="center">Android 手机和平板上的个人 VPN 客户端</p>
 
-<p align="center"><a href="https://github.com/CREAYBOYLOVE/LumaVPN/releases/tag/v1.0.14">下载正式版</a> · <a href="docs/GUIDE.md">使用指南</a> · <a href="docs/PRIVACY.md">隐私说明</a> · <a href="android/README.md">从源码构建</a> · <a href="CHANGELOG.md">更新记录</a></p>
+<p align="center"><a href="https://github.com/CREAYBOYLOVE/LumaVPN/releases/tag/v1.0.18">下载正式版</a> · <a href="docs/GUIDE.md">使用指南</a> · <a href="docs/PRIVACY.md">隐私说明</a> · <a href="android/README.md">从源码构建</a> · <a href="CHANGELOG.md">更新记录</a></p>
 
 轻连可以把自己的订阅导入 Android，在节点列表中对比实际代理延迟，一键连接，也可以把选中的线路一次分享给另一台设备。手机使用底部导航，平板宽屏使用侧栏和分栏布局。
 
 **使用前请准备自己的订阅或节点。** 应用不提供服务器，不内置公共节点，无需注册、付费或 Root，不含广告。
 
-## 下载 1.0.14
+## 1.0.18 更新了什么
 
-最低 Android 8.0（API 26），应用包名为 `app.luma.vpn`。大多数近年的 Android 手机和平板可以直接选 ARM64 版。
+部分 Android 设备无法验证某些节点发来的证书链，表现为导入成功，测速却一直显示「未通过」。新版在系统已有可信签发机构的前提下，补齐缺失的 Sectigo R46 证书链。证书和主机名校验仍然开启，无需在系统里安装证书。
+
+从 1.0.14 升级还可以看到首访与复用两种延迟。批量测速会复核部分失败项，恢复 VPN 时会更早尝试备用检测站。升级后可以在「节点」页选「未通过」，只重测这些线路。[查看验证范围](docs/TESTING.md)
+
+## 下载 1.0.18
+
+最低 Android 8.0（API 26），应用包名为 `app.luma.vpn`。本次只提供 ARM64 安装包，适用于支持 arm64-v8a 的 Android 手机和平板。
 
 | 下载 | 适用情况 |
 | --- | --- |
-| [ARM64 正式版 · 52.5 MiB](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.14/LumaVPN-v1.0.14-arm64-v8a.apk) | 首选，适用于 64 位 ARM 设备 |
-| [通用正式版 · 178 MiB](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.14/LumaVPN-v1.0.14-universal.apk) | 不确定处理器架构，或使用其他受支持的架构 |
-| [SHA-256 校验文件](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.14/SHA256SUMS.txt) | 校验两个 APK 和配套 Android 源码包 |
-| [Android 工程源码包](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.14/LumaVPN-Android-1.0.14-Source.zip) | 含已校验的官方 Hiddify Core AAR，可直接打开 `android/` 工程 |
+| [ARM64 正式版 · 53.2 MiB](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.18/LumaVPN-v1.0.18-arm64-v8a.apk) | 首选，适用于 64 位 ARM 设备 |
+| [SHA-256 校验文件](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.18/SHA256SUMS.txt) | 校验正式 APK 和配套 Android 源码包 |
+| [Android 工程源码包](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.18/LumaVPN-Android-1.0.18-Source.zip) | 含已校验的官方 Hiddify Core AAR，可直接打开 `android/` 工程 |
 
 已有同签名旧版可直接覆盖安装。**升级前请勿卸载**，卸载会清除本机配置和密钥。换机前可在「设置 → 加密备份」创建带密码的备份。
 
@@ -40,7 +45,8 @@
 
 | 列表显示 | 怎样理解 |
 | --- | --- |
-| 毫秒数和时间 | 这条代理线路最近一次成功收到 HTTPS 204 的耗时和检测时间。要看下载带宽，请另行测试 |
+| 首访 | 新建连接并通过代理收到 HTTPS 204 的耗时，包含建立连接的开销 |
+| 复用 | 在同一连接上再次收到 HTTPS 204 的耗时。无法复用时不显示。两项均不衡量下载带宽 |
 | 历史 | 结果已超过 24 小时或无法确认来源，建议重测 |
 | 兼容 | 仅指定 h3 的 AnyTLS 配置在默认 ALPN 重试后通过，保留了证书校验 |
 | 未测速 | 暂无结果，检查是否被筛选排除或中途取消 |
@@ -65,6 +71,6 @@
 
 从 Git 仓库或 GitHub 自动生成的源码包构建时，请先按 [Android 构建说明](android/README.md) 下载并校验官方 AAR。随 Release 单独提供的 Android 工程源码包已包含该文件。两种方式都不包含正式签名密钥。
 
-感谢 Hiddify、sing-box、ray2sing 和其他上游贡献者。请遵守 [GPL v3 与上游附加条款](LICENSE.md)，包括署名、非商业使用、说明修改和相同许可等要求。[上游出处、固定版本与改动](docs/ORIGINS.md) · [第三方组件与许可](licenses/NOTICE.md) · [上游 README](https://github.com/CREAYBOYLOVE/LumaVPN/blob/v1.0.14/README.upstream.md)
+感谢 Hiddify、sing-box、ray2sing 和其他上游贡献者。请遵守 [GPL v3 与上游附加条款](LICENSE.md)，包括署名、非商业使用、说明修改和相同许可等要求。[上游出处、固定版本与改动](docs/ORIGINS.md) · [第三方组件与许可](licenses/NOTICE.md) · [上游 README](https://github.com/CREAYBOYLOVE/LumaVPN/blob/v1.0.18/README.upstream.md)
 
 反馈问题时，请提供应用版本、Android 大版本、接入网络类型、复现步骤和脱敏后的错误提示。提交前请先阅读[隐私与联网说明](docs/PRIVACY.md)。

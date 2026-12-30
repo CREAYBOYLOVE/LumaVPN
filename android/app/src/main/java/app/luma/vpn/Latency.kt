@@ -2,12 +2,15 @@ package app.luma.vpn
 
 import android.net.ConnectivityManager
 import android.net.Network
-import android.os.SystemClock
 import androidx.compose.runtime.*
 import androidx.lifecycle.lifecycleScope
 import com.hiddify.core.libbox.Libbox
 import com.hiddify.core.libbox.OverrideOptions
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import okhttp3.Connection
+import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.Protocol
@@ -54,20 +57,50 @@ internal val tester=http.newBuilder().proxy(Proxy.NO_PROXY).protocols(listOf(Pro
     .dns(object:Dns {override fun lookup(hostname:String)=listOf(loopback)})
     .retryOnConnectionFailure(false).callTimeout(5,TimeUnit.SECONDS).build()
 
-private suspend fun delayVia(ports:List<Int>,index:Int):Int {
+internal data class Probe(val ms:Int,val reuseMs:Int=0)
+
+// One pool per path. A second 204 only measures reuse if it used the very same connection.
+internal suspend fun timedProbe(request:Request,reuse:Boolean):Probe {
+    val pool=ConnectionPool(1,5,TimeUnit.SECONDS)
+    var first:Connection?=null
+    var same=false
+    var elapsed=0
+    val client=tester.newBuilder().connectionPool(pool)
+        .addInterceptor {chain->
+            // Start on the HTTP worker, excluding dispatcher and coroutine scheduling.
+            val start=System.nanoTime()
+            chain.proceed(chain.request()).also {
+                elapsed=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start).toInt().coerceAtLeast(1)
+            }
+        }.addNetworkInterceptor {chain->
+            val connection=checkNotNull(chain.connection())
+            if(first==null) first=connection else same=first===connection
+            chain.proceed(chain.request())
+        }.build()
+    try {
+        if(!client.newCall(request).is204()) return Probe(-1)
+        val cold=elapsed
+        if(!reuse || pool.idleConnectionCount()==0) return Probe(cold)
+        val next=request.newBuilder().header("Connection","close").build()
+        val ok=withTimeoutOrNull(2200) {client.newCall(next).is204()}
+        return Probe(cold,if(ok==true && same) elapsed else 0)
+    } finally {pool.evictAll()}
+}
+
+private suspend fun delayVia(ports:List<Int>,index:Int,recovery:Boolean,recheck:Boolean):Probe {
     for((j,host) in targets.withIndex()) {
         currentCoroutineContext().ensureActive()
         val port=ports[index*targets.size+j]
         val request=Request.Builder().url("https://$host:$port/generate_204")
-            .header("Host",host).header("Connection","close").build()
-        val start=SystemClock.elapsedRealtime()
-        if(tester.newCall(request).is204()) return (SystemClock.elapsedRealtime()-start).toInt().coerceAtLeast(1)
+            .header("Host",host).build()
+        val result=timedProbe(request,reuse=!recovery)
+        if(result.ms>0 || recheck) return result
     }
-    return -1
+    return Probe(-1)
 }
 
-internal suspend fun testPaths(app:Luma,net:Network,nodes:List<Node>,recovery:Boolean=false,
-                               report:suspend (Node,Int)->Unit):Unit=withContext(Dispatchers.IO) {
+internal suspend fun testPaths(app:Luma,net:Network,nodes:List<Node>,recovery:Boolean=false,recheck:Boolean=false,
+                               report:suspend (Node,Probe)->Unit):Unit=withContext(Dispatchers.IO) {
     ensureActive()
     val cm=app.getSystemService(ConnectivityManager::class.java)
     if(cm.physical()!=net) throw InputError("接入网络已变化，请重新测速")
@@ -91,12 +124,18 @@ internal suspend fun testPaths(app:Luma,net:Network,nodes:List<Node>,recovery:Bo
         } catch(e:Exception) {ensureActive()}
         if(started) try {
             coroutineScope {
+                val retrySlots=Semaphore(12)
                 nodes.forEachIndexed {i,node->
                     launch {
-                        report(node,0)
-                        val ms=delayVia(ports,i)
+                        if(!recheck) report(node,Probe(0))
+                        val result=if(!recheck) delayVia(ports,i,recovery,false) else {
+                            // Bound the entire retry wave, including time spent waiting for a slot.
+                            withTimeoutOrNull(9000) {
+                                retrySlots.withPermit {delayVia(ports,i,false,true)}
+                            }?:Probe(-1)
+                        }
                         if(cm.physical()!=net) throw InputError("接入网络已变化，请重新测速")
-                        report(node,ms)
+                        report(node,result)
                     }
                 }
             }
@@ -104,20 +143,43 @@ internal suspend fun testPaths(app:Luma,net:Network,nodes:List<Node>,recovery:Bo
     } finally {server.close()}
     if(!started) {
         // Split a failed batch so one invalid configuration doesn't hide other results.
-        if(nodes.size==1) report(nodes.single(),-2)
-        else nodes.chunked((nodes.size+1)/2).forEach {testPaths(app,net,it,recovery,report)}
+        if(nodes.size==1) report(nodes.single(),Probe(-2))
+        else nodes.chunked((nodes.size+1)/2).forEach {testPaths(app,net,it,recovery,recheck,report)}
     }
 }
 
 internal suspend fun testBatch(app:Luma,net:Network,nodes:List<Node>,recovery:Boolean=false,
-                               report:suspend (Node,Int,Boolean)->Unit) {
+                               report:suspend (Node,Probe,Boolean)->Unit) {
     val retry=java.util.concurrent.ConcurrentLinkedQueue<Node>()
-    testPaths(app,net,nodes,recovery) {n,ms->
-        val alt=if(ms==-1) n.autoAlpnVariant() else null
-        if(alt==null) report(n,ms,false) else retry.add(alt)
+    val failed=java.util.concurrent.ConcurrentLinkedQueue<Node>()
+    val batch=!recovery && nodes.size>=8
+    for(group in nodes.chunked(TEST_LIMIT)) {
+        testPaths(app,net,group,recovery) {n,result->
+            val alt=if(result.ms==-1) n.autoAlpnVariant() else null
+            when {
+                alt!=null -> retry.add(alt)
+                batch && result.ms==-1 -> failed.add(n)
+                else -> report(n,result,false)
+            }
+        }
     }
-    if(retry.isNotEmpty()) testPaths(app,net,retry.toList(),recovery) {n,ms->
-        if(ms!=0) report(n,ms,ms>0)
+    for(group in retry.chunked(TEST_LIMIT)) {
+        testPaths(app,net,group,recovery) {n,result->
+            if(batch && result.ms==-1) failed.add(n)
+            else if(result.ms!=0) report(n,result,result.ms>0)
+        }
+    }
+    if(failed.isEmpty()) return
+    if(failed.size==nodes.size) {
+        failed.forEach {report(it,Probe(-1),false)}
+        return
+    }
+    // Only unresolved paths get fresh outbound connections. Keep one final result per node.
+    val variants=retry.map {it.id}.toSet()
+    for(group in failed.chunked(TEST_LIMIT)) {
+        testPaths(app,net,group,recheck=true) {n,result->
+            report(n,result,result.ms>0 && n.id in variants)
+        }
     }
 }
 
@@ -140,15 +202,14 @@ class Latency(private val activity:MainActivity) {
                 val cm=activity.getSystemService(ConnectivityManager::class.java)
                 val net=cm.physical()?:throw InputError("没有可用网络")
                 withContext(Dispatchers.IO){check(app.ready)}
-                for(batch in unique.chunked(TEST_LIMIT)) {
-                    testBatch(app,net,batch) {n,ms,compat->withContext(Dispatchers.Main) {
-                        if(ms==0) running[n.id]=true else {
-                            val old=app.state.value?.checks?.get(n.id)?:Measure()
-                            measured[n.id]=old.record(ms).copy(ipv4At=old.ipv4At,autoAlpn=compat)
-                            running.remove(n.id)
-                        }
-                    }}
-                }
+                testBatch(app,net,unique) {n,result,compat->withContext(Dispatchers.Main) {
+                    val ms=result.ms
+                    if(ms==0) running[n.id]=true else {
+                        val old=app.state.value?.checks?.get(n.id)?:Measure()
+                        measured[n.id]=old.record(ms).copy(ipv4At=old.ipv4At,autoAlpn=compat,reuseMs=result.reuseMs)
+                        running.remove(n.id)
+                    }
+                }}
                 val ok=measured.values.count {it.ms>0}
                 activity.message("HTTPS 测速完成 · 成功 $ok · 未通过 ${measured.size-ok}")
             } catch(e:CancellationException) {

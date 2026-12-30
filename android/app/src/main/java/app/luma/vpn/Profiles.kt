@@ -165,6 +165,24 @@ private fun checkJsonDepth(s:String) {
     }
 }
 
+private fun hysteriaPorts(value:String):JSONArray {
+    val ranges=value.split(',',limit=33)
+    require(ranges.size<=32)
+    return JSONArray(ranges.map {range->
+        require(range.matches(Regex("[0-9]{1,5}([:-][0-9]{1,5})?")))
+        val parts=range.split('-',':')
+        val lo=parts.first().toInt()
+        val hi=parts.last().toInt()
+        require(lo in 1..65535 && hi in lo..65535)
+        "$lo:$hi"
+    })
+}
+private fun certificatePin(value:String):String {
+    require(value.matches(Regex("[0-9a-fA-F]{64}|([0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2}")))
+    val hex=value.replace(":","")
+    val digest=ByteArray(32){i->hex.substring(i*2,i*2+2).toInt(16).toByte()}
+    return Base64.getEncoder().encodeToString(digest)
+}
 private fun share(s:String):JSONObject {
     if(s.startsWith(NODE_PREFIX)) {
         val json=un64(s.removePrefix(NODE_PREFIX))
@@ -196,7 +214,8 @@ private fun share(s:String):JSONObject {
     val user=decode(address.substringBeforeLast('@',""))
     val u=URI("x://"+address.substringAfterLast('@').trimEnd('/'))
     val q=params(authority.substringAfter('?',""))
-    require(q.keys.none {it in listOf("plugin","ech","mport","dialer-proxy","reality-opts","packetEncoding","extra","pinSHA256","ports","mux")})
+    require(q.keys.none {it in listOf("plugin","ech","dialer-proxy","reality-opts","packetEncoding","extra","ports","mux")})
+    if("mport" in q || "pinSHA256" in q) require(type=="hysteria2")
     require(listOf("allowInsecure","insecure","skip-cert-verify").none { q[it]?.lowercase() in listOf("1","true") })
     require(q["headerType"] in listOf(null,"none") && q["mode"]!="multi")
     val o=obj("tag" to decode(s.substringAfter('#',"")),"type" to type,"server" to u.host?.removeSurrounding("[","]"),"server_port" to u.port)
@@ -226,6 +245,10 @@ private fun share(s:String):JSONObject {
     if(sec=="reality") require(!q["pbk"].isNullOrBlank())
     if(sec=="tls" || sec=="reality" || scheme=="https" || type in listOf("tuic","trojan","anytls","hysteria","hysteria2"))
         tls(o,q["sni"]?:q["peer"]?:q["host"],q["alpn"],q["fp"],q["pbk"],q["sid"])
+    if(type=="hysteria2") {
+        q["mport"]?.let {o.put("server_ports",hysteriaPorts(it))}
+        q["pinSHA256"]?.let {o.getJSONObject("tls").put("certificate_sha256",JSONArray().put(certificatePin(it)))}
+    }
     return o
 }
 private fun wire(o:JSONObject,key:String,pub:String,ip:List<String>,psk:String?,mtu:Int?,reserved:String?):JSONObject {
@@ -271,10 +294,11 @@ fun parse(raw:String,url:String="",name:String="",info:String="",validate:(Node)
         s=unpackBundle(s)
         prefix="轻连合并分享 · "
     } else if(!s.contains("://") && !s.contains(':') && !s.startsWith("<")) {
-        s=runCatching { un64(s).trim() }.getOrDefault(s)
+        s=runCatching { un64(s).trim().removePrefix("\uFEFF").trim() }.getOrDefault(s)
         prefix="Base64 · "
     }
-    checkInput(!s.startsWith("<"),"该链接可能是网页、验证码或登录页，请使用订阅地址")
+    checkInput(!s.startsWith("<") && !Regex("(?im)^[ \\t]*<(?:!doctype|html|head|body|form|script)\\b").containsMatchIn(s),
+        "服务商返回了网页、验证码或登录页，请核对订阅地址和有效期")
     fun add(link:String="",make:()->JSONObject) {
         try {
             val n=node(make(),link)

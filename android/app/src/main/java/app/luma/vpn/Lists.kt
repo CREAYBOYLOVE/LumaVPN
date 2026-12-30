@@ -1,32 +1,20 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class,androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package app.luma.vpn
 
-import android.content.Intent
 import android.net.*
-import android.os.*
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
-import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Dialog
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.*
-import java.text.SimpleDateFormat
-import java.util.*
 
 fun MainActivity.modify(restart:Boolean=false,edit:(State)->State) {
     luma.scope.launch {
@@ -127,7 +115,8 @@ fun MainActivity.modify(restart:Boolean=false,edit:(State)->State) {
                             horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.Center) {
                             if(waiting) Text(if(n.id in test.running) "检测中" else "排队中",color=blue,fontSize=12.sp)
                             else {
-                                Text(delayText(m),color=when {m==null->gray;m.ms<0->red;else->mint},fontSize=13.sp,fontWeight=FontWeight.SemiBold)
+                                if(m!=null && m.reuseMs>0) Text("复用 "+m.reuseMs+" ms",color=mint,fontSize=13.sp,fontWeight=FontWeight.SemiBold)
+                                Text((if(m!=null && m.ms>0) "首访 " else "")+delayText(m),color=when {m==null->gray;m.ms<0->red;m.reuseMs>0->gray;else->mint},fontSize=if(m!=null && m.reuseMs>0) 11.sp else 13.sp,fontWeight=FontWeight.SemiBold)
                                 if(m!=null) Text(testStamp(m,s.checks[n.id],test.busy && n.id in test.measured),fontSize=10.sp,color=gray)
                             }
                         }
@@ -151,7 +140,7 @@ fun MainActivity.modify(restart:Boolean=false,edit:(State)->State) {
                 values.forEachIndexed {i,t->FilterChip(index==i,{set(i)},{Text(t)})}
             }
         }
-        choices("排序",listOf("原始","延迟","可用性"),sort){sort=it}
+        choices("排序",listOf("原始","首访延迟","可用性"),sort){sort=it}
         choices("订阅",listOf("全部")+s.profiles.map {it.name},s.profiles.indexOfFirst {it.id==group}+1){group=s.profiles.getOrNull(it-1)?.id.orEmpty()}
         val types=all.map {it.second.type}.distinct()
         choices("协议",listOf("全部")+types,types.indexOf(proto)+1){proto=types.getOrNull(it-1).orEmpty()}
@@ -167,6 +156,10 @@ fun MainActivity.modify(restart:Boolean=false,edit:(State)->State) {
             Small(n.type.uppercase()+"   ·   "+if(s.hide) "地址已隐藏" else n.host+":"+n.port)
             val latest=s.stats[n.id]
             Small("上次检测 "+date(latest?.last)+" · "+delayText(latest))
+            if(latest!=null && latest.ms>0) {
+                Small("首访包含建连与 HTTPS 请求。复用只计同一连接的下一次请求。")
+                Small("首访 "+latest.ms+" ms · 复用 "+if(latest.reuseMs>0) latest.reuseMs.toString()+" ms" else "未测得")
+            }
             Small(when {
                 latest==null->"点下方按钮，通过该线路检测 HTTPS 延迟。"
                 latest.autoAlpn->"原配置仅指定 h3，改用默认 ALPN 后 HTTPS 检测通过。已保留证书校验和原始配置。"

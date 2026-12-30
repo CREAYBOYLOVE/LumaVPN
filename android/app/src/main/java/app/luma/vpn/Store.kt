@@ -30,7 +30,7 @@ private val countryFlags=java.util.Locale.getISOCountries().map {code->
 // Only trust an unambiguous country flag on the original subscription entry.
 internal fun Node.countryFlag()=flagPattern.findAll(name).map {it.value}.distinct().singleOrNull()?.takeIf {it in countryFlags}
 
-data class Measure(val ms:Int=0,val last:Long=0,val reliability:Double=.75,val jitter:Int=0,val failures:Int=0,val ipv4At:Long=0,val autoAlpn:Boolean=false) {
+data class Measure(val ms:Int=0,val last:Long=0,val reliability:Double=.75,val jitter:Int=0,val failures:Int=0,val ipv4At:Long=0,val autoAlpn:Boolean=false,val reuseMs:Int=0) {
     fun recentTest(limit:Long=86400000L)=System.currentTimeMillis()-last in 0L until limit
     fun record(n:Int) = Measure(n,System.currentTimeMillis(),reliability*.7+if(n>0).3 else 0.0,
         if(n>0 && ms>0) (jitter+abs(n-ms))/2 else jitter, if(n>0) 0 else (failures+1).coerceAtMost(6))
@@ -210,12 +210,7 @@ class Luma:Application() {
                     checkInput(next.host==url.host && (next.isHttps || !url.isHttps && next.port==url.port) && next.username.isEmpty() && next.password.isEmpty(),"已阻止跨站或不安全的重定向")
                     url=next
                 } else {
-                    checkInput(res.code!=401 && res.code!=403,"订阅鉴权失败，请检查地址或有效期")
-                    checkInput(res.isSuccessful,"服务器返回错误 "+res.code)
-                    checkInput(res.header("Content-Type")?.contains("text/html")!=true,"该链接是网页，请复制订阅地址")
-                    val title=res.header("profile-title").orEmpty()
-                    val name=if(title.startsWith("base64:")) runCatching {un64(title.drop(7))}.getOrDefault("") else title
-                    val p=checked(parse(res.body!!.byteStream().bounded(),address,name,res.header("subscription-userinfo").orEmpty()))
+                    val p=checked(res.subscription(address))
                     checkInput(!p.expired,"订阅已过期")
                     return p
                 }
@@ -238,6 +233,14 @@ class Luma:Application() {
         }
         applied
     }
+}
+internal fun Response.subscription(address:String):Profile {
+    checkInput(code!=401 && code!=403,"订阅鉴权失败，请检查地址或有效期")
+    checkInput(isSuccessful,"服务器返回错误 "+code)
+    // Some subscription servers label valid Base64 feeds as HTML. Check the bounded body instead.
+    val title=header("profile-title").orEmpty()
+    val name=if(title.startsWith("base64:")) runCatching {un64(title.drop(7))}.getOrDefault("") else title
+    return parse(body!!.byteStream().bounded(),address,name,header("subscription-userinfo").orEmpty())
 }
 val Context.luma get()=applicationContext as Luma
 val http=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).connectTimeout(10,TimeUnit.SECONDS)

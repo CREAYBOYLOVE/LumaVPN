@@ -1,13 +1,9 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class,androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package app.luma.vpn
 
-import android.content.Intent
-import android.net.*
 import android.os.*
-import android.provider.Settings
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -155,7 +151,7 @@ fun region(n:Node)=Regex("[\\x{1F1E6}-\\x{1F1FF}]{2}").find(n.name)?.value?:""
                                     0->Home(a,s,v)
                                     1->Nodes(a,s,v)
                                     2->Profiles(a,s)
-                                    3->Preferences(a,s,v)
+                                    3->Preferences(a,s)
                                 }
                             }
                         }

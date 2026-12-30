@@ -9,6 +9,17 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class ProfilesTest {
+    @Test fun r46NeedsTrustedParentAndDoesNotDuplicateExistingRoot() {
+        val factory=javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm())
+        factory.init(null as java.security.KeyStore?)
+        val roots=factory.trustManagers.filterIsInstance<javax.net.ssl.X509TrustManager>().first().acceptedIssuers
+        val parents=roots.filter {it.subjectX500Principal.name.contains("CN=USERTrust RSA Certification Authority,")}
+        val bridge=requireNotNull(r46Bridge(parents))
+        assertTrue(bridge.subjectX500Principal.name.contains("CN=Sectigo Public Server Authentication Root R46,"))
+        assertNull(r46Bridge(parents+bridge))
+        assertNull(r46Bridge(roots.filterNot {it in parents}))
+    }
+
     private val id="00000000-0000-4000-8000-000000000001"
     private fun b64(s:String)=Base64.getUrlEncoder().withoutPadding().encodeToString(s.toByteArray())
     private val link="socks5://127.0.0.1:3128#A"
@@ -31,6 +42,61 @@ class ProfilesTest {
     @Test fun mixed() {
         val p=parse("$link\n"+link.replace("#A","#B")+"\nunknown://x\nsocks5://127.0.0.1:3129#A")
         assertEquals(2,p.nodes.size);assertEquals(1,p.duplicates);assertEquals(1,p.failed)
+    }
+    private fun feed(body:String,code:Int=200,mime:String="text/html; charset=UTF-8"):Profile {
+        val url="https://example.test/feed"
+        return okhttp3.Response.Builder().request(okhttp3.Request.Builder().url(url).build())
+            .protocol(okhttp3.Protocol.HTTP_1_1).code(code).message("test")
+            .header("Content-Type",mime).header("profile-title","base64:"+b64("测试订阅"))
+            .header("subscription-userinfo","upload=7; download=8; total=99")
+            .body(body.toResponseBody()).build().use {it.subscription(url)}
+    }
+    @Test fun mislabeledSubscription() {
+        val lines="hysteria2://example@example.test:443#A\nvless://$id@example.test:443?security=tls#B"
+        val profile=feed(b64(lines))
+        assertEquals(listOf("hysteria2","vless"),profile.nodes.map {it.type})
+        assertEquals(0,profile.failed)
+        assertEquals("测试订阅",profile.name)
+        assertEquals(15L,profile.used)
+        assertEquals("https://example.test/feed",profile.url)
+        assertEquals(2,profile.replaceWith(feed(lines)).nodes.size)
+    }
+    @Test fun rejectRealWebPagesAndHttpErrors() {
+        val html="\uFEFF  <!DOCTYPE html>\n<html><body>\n$link\n</body></html>"
+        for(s in listOf(html,b64(html),"<form>login</form>","<html>captcha</html>")) {
+            assertThrows(InputError::class.java){feed(s)}
+            assertThrows(InputError::class.java){feed(s,mime="text/plain")}
+        }
+        for(code in listOf(401,403,500)) assertThrows(InputError::class.java){feed(link,code)}
+        assertThrows(InputError::class.java){feed("A".repeat(LIMIT+1))}
+    }
+    @Test fun pinnedHysteriaPreservesDigestAndPortRanges() {
+        val pin="ab".repeat(32)
+        val uri="hy2://sample@example.test:443?sni=example.test&insecure=0&pinSHA256=$pin"
+        val p=feed(b64("$uri&mport=2000-3000\n$uri\n$link\n$link"))
+        assertEquals(3,p.nodes.size)
+        assertEquals(1,p.duplicates)
+        assertEquals(0,p.failed)
+        val n=p.nodes.first()
+        assertTrue(validShape(n))
+        val out=org.json.JSONObject(n.config)
+        assertEquals("2000:3000",out.getJSONArray("server_ports").getString(0))
+        val tls=out.getJSONObject("tls")
+        assertFalse(tls.optBoolean("insecure"))
+        assertEquals("example.test",tls.getString("server_name"))
+        val hash=tls.getJSONArray("certificate_sha256").getString(0)
+        assertArrayEquals(ByteArray(32){0xab.toByte()},Base64.getDecoder().decode(hash))
+        assertFalse(tls.has("certificate_public_key_sha256"))
+        assertEquals(n.id,parse(nodeLink(n)).nodes.single().id)
+        assertEquals(p.nodes.map {it.id},parse(shareLink(p.nodes)).nodes.map {it.id})
+    }
+    @Test fun malformedPinsAndPortsAreRejected() {
+        val base="hysteria2://sample@example.test:443?"
+        for(q in listOf("mport=0-443","mport=200-100","mport=1-65536","mport=bad","pinSHA256=bad",
+            "pinSHA256=","insecure=1&pinSHA256="+"ab".repeat(32))) {
+            assertThrows(InputError::class.java){parse(base+q)}
+        }
+        assertThrows(InputError::class.java){parse("trojan://sample@example.test:443?mport=100-200")}
     }
     @Test fun metadata() {
         val p=parse(link,info="upload=7; download=8; expire=10; total=99")
@@ -125,6 +191,88 @@ class ProfilesTest {
         assertEquals(0L,s.copy(ipv6=false).cachedV4("first",1001L))
         assertEquals(0L,s.recordProxy("first",-1).cachedV4("first",1001L))
         assertEquals(0L,Vault.gson.fromJson("{}",State::class.java).cachedV4("first"))
+    }
+    private fun localProbe(vararg replies:String,reuse:Boolean=true):Probe {
+        return java.net.ServerSocket(0,1,java.net.InetAddress.getByName("127.0.0.1")).use {server->
+            server.soTimeout=4000
+            val worker=java.util.concurrent.FutureTask {
+                server.accept().use {socket->
+                    socket.soTimeout=4000
+                    val reader=socket.getInputStream().bufferedReader()
+                    for(reply in replies) {
+                        check(reader.readLine().startsWith("GET "))
+                        while(reader.readLine().isNotEmpty()) {}
+                        socket.getOutputStream().write(("HTTP/1.1 "+reply+"\r\nContent-Length: 0\r\n\r\n").toByteArray())
+                    }
+                    check(reader.readLine()==null)
+                }
+            }
+            kotlin.concurrent.thread(isDaemon=true) {worker.run()}
+            val request=okhttp3.Request.Builder().url("http://example.test:"+server.localPort+"/generate_204").build()
+            val result=runBlocking {timedProbe(request,reuse)}
+            worker.get(6,java.util.concurrent.TimeUnit.SECONDS)
+            result
+        }
+    }
+    @Test fun onlyASecond204OnTheSameSocketMeasuresReuse() {
+        val both=localProbe("204 OK","204 OK")
+        assertTrue(both.ms>0 && both.reuseMs>0)
+        val failed=localProbe("204 OK","503 Error")
+        assertTrue(failed.ms>0 && failed.reuseMs==0)
+        assertEquals(Probe(-1),localProbe("302 Redirect"))
+    }
+    @Test fun singleRequestForRecoveryAndClosedSockets() {
+        val single=localProbe("204 OK",reuse=false)
+        assertTrue(single.ms>0 && single.reuseMs==0)
+        val closed=localProbe("204 OK\r\nConnection: close")
+        assertTrue(closed.ms>0 && closed.reuseMs==0)
+    }
+    @Test fun oldAndReplacedMeasurementsNeverInventReuse() {
+        val saved=Measure().record(530).copy(reuseMs=88)
+        assertEquals(saved,Vault.gson.fromJson(Vault.gson.toJson(saved),Measure::class.java))
+        assertEquals(0,Vault.gson.fromJson("""{"ms":500}""",Measure::class.java).reuseMs)
+        assertEquals(0,saved.record(-1).reuseMs)
+        assertEquals(0,saved.record(190).reuseMs)
+    }
+    @Test fun quickVerificationNeedsNoSecondSite()=runBlocking {
+        val calls=mutableListOf<Int>()
+        assertEquals(123,firstVerified(1000) {calls+=it;123})
+        assertEquals(listOf(0),calls)
+    }
+    @Test fun stalledVerificationIsCancelledWhenBackupPasses()=runBlocking {
+        var cancelled=false
+        val ms=kotlinx.coroutines.withTimeout(2000) {
+            firstVerified(20) {site->
+                if(site==0) try {kotlinx.coroutines.awaitCancellation()} finally {cancelled=true}
+                else 230
+            }
+        }
+        assertEquals(230,ms)
+        assertTrue(cancelled)
+    }
+    @Test fun errorDoesNotBeatSlowerSuccess()=runBlocking {
+        val started=kotlinx.coroutines.CompletableDeferred<Unit>()
+        val ms=kotlinx.coroutines.withTimeout(2000) {
+            firstVerified(20) {site->
+                if(site==0) {started.await();kotlinx.coroutines.delay(20);320}
+                else {started.complete(Unit);-1}
+            }
+        }
+        assertEquals(320,ms)
+        assertEquals(230,firstVerified(1000) {if(it==0) -1 else 230})
+        assertEquals(-1,firstVerified(1000) {-1})
+    }
+    @Test fun cancellingVerificationStopsBothRequests()=runBlocking {
+        val both=kotlinx.coroutines.CompletableDeferred<Unit>()
+        val closed=mutableSetOf<Int>()
+        val job=async {
+            firstVerified(20) {
+                if(it==1) both.complete(Unit)
+                try {kotlinx.coroutines.awaitCancellation()} finally {closed+=it}
+            }
+        }
+        kotlinx.coroutines.withTimeout(2000) {both.await();job.cancel();job.join()}
+        assertEquals(setOf(0,1),closed)
     }
     @Test fun fiftySameHostTestsCanRunTogether()=runBlocking {
         // No request leaves the test process. Hold each call until all 50 have started.

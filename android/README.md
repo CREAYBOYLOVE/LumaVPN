@@ -8,7 +8,7 @@
 
 ## 准备内核
 
-如果下载的是 Release 附件 `LumaVPN-Android-1.0.14-Source.zip`，其中已经包含 `app/libs/hiddify-core.aar`，可以跳到下一步。
+如果下载的是 Release 附件 `LumaVPN-Android-1.0.18-Source.zip`，其中已经包含 `app/libs/hiddify-core.aar`，可以跳到下一步。
 
 从 Git 仓库或 GitHub 自动生成的源码包构建时，先运行 [Get-Core.ps1](Get-Core.ps1)。需要 PowerShell 和 tar。脚本下载 Hiddify Core v5.9.15 官方 Android 归档，分别校验归档和 AAR。
 
@@ -50,3 +50,9 @@ Get-FileHash ./app/libs/hiddify-core.aar -Algorithm SHA256
 | 本地加密、订阅更新与选线 | Store.kt、Actions.kt |
 
 [Android 源码](app/src/main/java/app/luma/vpn/) · [JVM 测试](app/src/test/java/app/luma/vpn/) · [Android 仪器测试](app/src/androidTest/java/app/luma/vpn/)
+
+## Android 节点证书链兼容
+
+测速与 VPN 共用的平台证书接口增加 [Sectigo R46 交叉证书](https://www.sectigo.com/knowledge-base/detail/Sectigo-Public-Intermediates-and-Roots)。仅在系统缺少 R46、系统信任 USERTrust RSA、两张证书都在有效期内且签名验证通过时提供给内核。不会写入系统证书库。原有 TLS 主机名、证书校验和测速通过条件保持不变。
+
+公开证书文件为 `app/src/main/resources/sectigo-r46-usertrust.pem`，对应 [Sectigo 证书层次表](https://support.sectigo.com/sfc/servlet.shepherd/version/download/068Uj00000VOKTZ) 中编号 11405654893 的交叉证书，DER SHA-256 为 `92f351bf3d54164dfa8dd8f9e1139d3150349786485d2b9eecd00e2971c1e6c5`。到期日为 2038-01-18。若签发机构提前撤销或更换证书，维护版本时应移除或重新核验该文件。

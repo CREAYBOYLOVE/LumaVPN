@@ -64,7 +64,21 @@ internal suspend fun Call.is204():Boolean=suspendCancellableCoroutine { cont->
         override fun onFailure(call:Call,e:IOException) {cont.resume(false)}
     })
 }
-suspend fun probe(net:Network?,ipv6:Boolean?=null):Int {
+// Give the preferred site a head start. A fast error must never beat a valid 204.
+internal suspend fun firstVerified(headStartMs:Long,request:suspend (Int)->Int):Int=coroutineScope {
+    val primary=async {request(0)}
+    val early=withTimeoutOrNull(headStartMs) {primary.await()}
+    if(early!=null) return@coroutineScope if(early>0) early else request(1)
+    val backup=async {request(1)}
+    try {
+        select {
+            primary.onAwait {if(it>0) it else backup.await()}
+            backup.onAwait {if(it>0) it else primary.await()}
+        }
+    } finally {primary.cancel();backup.cancel()}
+}
+
+suspend fun probe(net:Network?,ipv6:Boolean?=null,fast:Boolean=false):Int {
     if(net==null) return -1
     val client=http.newBuilder().socketFactory(net.socketFactory).dns(object:okhttp3.Dns {
         override fun lookup(hostname:String)=net.getAllByName(hostname).filter {
@@ -72,12 +86,16 @@ suspend fun probe(net:Network?,ipv6:Boolean?=null):Int {
         }
     })
         .proxy(java.net.Proxy.NO_PROXY).callTimeout(6,TimeUnit.SECONDS).build()
-    for(url in listOf("https://cp.cloudflare.com/generate_204","https://www.google.com/generate_204")) {
+    val urls=listOf("https://cp.cloudflare.com/generate_204","https://www.google.com/generate_204")
+    suspend fun request(i:Int):Int {
         val start=SystemClock.elapsedRealtime()
-        val call=client.newCall(Request.Builder().url(url).header("Connection","close").build())
-        if(withTimeoutOrNull(6000){call.is204()}==true) return (SystemClock.elapsedRealtime()-start).toInt().coerceAtLeast(1)
+        val call=client.newCall(Request.Builder().url(urls[i]).header("Connection","close").build())
+        return if(withTimeoutOrNull(6000){call.is204()}==true)
+            (SystemClock.elapsedRealtime()-start).toInt().coerceAtLeast(1) else -1
     }
-    return -1
+    if(fast) return firstVerified(700,::request)
+    val primary=request(0)
+    return if(primary>0) primary else request(1)
 }
 class Tunnel:VpnService() {
     private val cm by lazy { getSystemService(ConnectivityManager::class.java) }
@@ -214,7 +232,7 @@ class Tunnel:VpnService() {
                     platform.notifyNet()
                     val prev=live.value
                     if(prev.phase!=Phase.ON) show(prev.copy(phase=Phase.CHECK))
-                    val (ms,disableV6)=checkPath(next,ipv4Only)?:continue
+                    val (ms,disableV6)=checkPath(next,ipv4Only,prev.phase!=Phase.ON)?:continue
                     ensureActive()
                     if(cm.physical()!=underlying) continue
                     if(disableV6) {
@@ -225,7 +243,7 @@ class Tunnel:VpnService() {
                     if(ms>0) {
                         if(prev.phase!=Phase.ON) {
                             val now=SystemClock.elapsedRealtime()
-                            show(live.value.copy(phase=Phase.ON,okMs=now-live.value.since,totalMs=now-attempt))
+                            show(live.value.copy(phase=Phase.ON,okMs=now-maxOf(live.value.since,attempt),totalMs=now-attempt))
                         }
                         luma.store.updateData {it.recordProxy(node.id,ms,ipv4At,autoAlpn)}
                         failures=0
@@ -235,7 +253,8 @@ class Tunnel:VpnService() {
                         show(live.value.copy(phase=if(valid) Phase.BAD else Phase.LOST))
                         if(valid && prev.phase==Phase.ON && settings.reconnect) {
                             // A single failed background probe must not tear down working streams.
-                            delay(3000)
+                            val change=withTimeoutOrNull(3000) {events.first {cm.physical()!=next}}
+                            if(change!=null) seen=change
                             continue
                         }
                         if(valid && !alpnRetried && node.autoAlpnVariant()!=null) {
@@ -275,7 +294,12 @@ class Tunnel:VpnService() {
                             }
                         }
                     }
-                    val changed=withTimeoutOrNull(if(ms>0) 60000L else (3000L shl failures.coerceAtMost(4))) { events.first{it!=seen} }
+                    val waitMs=when {
+                        ms>0 -> 60000L
+                        failures==1 && settings.reconnect && cm.getNetworkCapabilities(next)?.hasCapability(NET_CAPABILITY_VALIDATED)==true -> 750L
+                        else -> 3000L shl failures.coerceAtMost(4)
+                    }
+                    val changed=withTimeoutOrNull(waitMs) { events.first{it!=seen} }
                     if(changed!=null) seen=changed
                 }
                 if(isActive) stop(false)
@@ -284,7 +308,7 @@ class Tunnel:VpnService() {
         }
         return START_STICKY
     }
-    private suspend fun checkPath(net:Network,ipv4Only:Boolean):Pair<Int,Boolean>?=coroutineScope {
+    private suspend fun checkPath(net:Network,ipv4Only:Boolean,fast:Boolean):Pair<Int,Boolean>?=coroutineScope {
         val check=async(Dispatchers.IO) {
             var network=cm.tunnel()
             for(i in 1..12) {
@@ -293,11 +317,11 @@ class Tunnel:VpnService() {
                 network=cm.tunnel()
             }
             if(settings.ipv6 && !ipv4Only) {
-                val v6=async {withTimeoutOrNull(3500){probe(network,true)}?:-1}
-                val v4=probe(network,false)
+                val v6=async {withTimeoutOrNull(3500){probe(network,true,fast)}?:-1}
+                val v4=probe(network,false,fast)
                 val other=v6.await()
                 (if(v4>0) v4 else other) to (v4>0 && other<0)
-            } else probe(network,false) to false
+            } else probe(network,false,fast) to false
         }
         val moved=async {events.first {cm.physical()!=net}}
         try {
@@ -313,11 +337,12 @@ class Tunnel:VpnService() {
         if(choices.isEmpty()) return null
         val results=mutableMapOf<String,Measure>()
         try {
-            testBatch(luma,net,choices,recovery=true) {n,ms,compat->
+            testBatch(luma,net,choices,recovery=true) {n,result,compat->
+                val ms=result.ms
                 if(ms!=0) {
                     val old=state.checks[n.id]?:Measure()
-                    val result=old.record(ms).copy(ipv4At=old.ipv4At,autoAlpn=compat)
-                    synchronized(results) {results[n.id]=result}
+                    val measured=old.record(ms).copy(ipv4At=old.ipv4At,autoAlpn=compat)
+                    synchronized(results) {results[n.id]=measured}
                 }
             }
         } catch(e:CancellationException) {throw e}

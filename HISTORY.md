@@ -5,6 +5,8 @@ Changelog
 (unreleased)
 ------------
 
+- Luma Android 1.0.18 adds R46 certificate chain support, two latency readings, partial retries and improved subscription detection. See CHANGELOG.md. [Luma]
+
 - Luma Android 1.0.14 adds parallel HTTPS checks, same-country recovery, compact sharing and tablet layouts. See CHANGELOG.md. [Luma]
 
 New

@@ -17,7 +17,7 @@ class EngineTest {
         val before=cm.tunnel()
         val n=parse("socks5://127.0.0.1:1").nodes.single()
         val events=mutableListOf<Int>()
-        testPaths(app,net,listOf(n)) {_,ms->events.add(ms)}
+        testPaths(app,net,listOf(n)) {_,probe->events.add(probe.ms)}
         assertEquals(listOf(0,-1),events)
         assertEquals(before,cm.tunnel())
     }
@@ -31,7 +31,7 @@ class EngineTest {
         try {
             server.startOrReloadService(config(node,State(),null),com.hiddify.core.libbox.OverrideOptions())
             val events=mutableListOf<Int>()
-            testPaths(app,net,listOf(node)) {_,ms->events.add(ms)}
+            testPaths(app,net,listOf(node)) {_,probe->events.add(probe.ms)}
             assertEquals(listOf(0,-1),events)
         } finally {runCatching {server.closeService()};server.close()}
     }
@@ -185,9 +185,9 @@ class EngineTest {
         assertFalse(tls.has("alpn"))
         val net=requireNotNull(app.getSystemService(android.net.ConnectivityManager::class.java).physical())
         val results=mutableListOf<Pair<Int,Boolean>>()
-        testBatch(app,net,listOf(n)) {node,ms,compat->
+        testBatch(app,net,listOf(n)) {node,probe,compat->
             assertEquals(n.id,node.id)
-            results.add(ms to compat)
+            results.add(probe.ms to compat)
         }
         assertEquals(listOf(0 to false,-1 to false),results)
     }

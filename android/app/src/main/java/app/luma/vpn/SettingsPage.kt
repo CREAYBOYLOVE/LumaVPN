@@ -4,30 +4,20 @@ package app.luma.vpn
 import android.content.Intent
 import android.net.*
 import android.os.*
-import android.provider.Settings
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.*
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Dialog
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.*
-import java.text.SimpleDateFormat
-import java.util.*
 
-@Composable fun Preferences(a:MainActivity,s:State,v:Live) {
+@Composable fun Preferences(a:MainActivity,s:State) {
     @Composable fun section(title:String) {Text(title,Modifier.padding(start=14.dp,top=19.dp,bottom=6.dp),color=blue,fontSize=14.sp,fontWeight=FontWeight.SemiBold)}
     @Composable fun toggle(icon:ImageVector,title:String,value:Boolean,restart:Boolean=false,edit:(State)->State) {
         Entry(icon,title,end={Switch(value,{a.modify(restart,edit)})}){a.modify(restart,edit)}

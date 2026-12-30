@@ -3,29 +3,17 @@ package app.luma.vpn
 
 import android.content.Intent
 import android.net.*
-import android.os.*
 import android.provider.Settings
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.*
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Dialog
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.*
-import java.text.SimpleDateFormat
-import java.util.*
 
 import android.hardware.Camera
 import android.view.SurfaceHolder
@@ -137,7 +125,7 @@ import java.util.concurrent.atomic.AtomicBoolean
                 Small("小米等系统可在应用信息中允许后台运行、自启动，电池策略选无限制。开机连接需要已授权。")
                 Small("严格保护会禁用分流与局域网。需在系统 VPN 设置里同时启用始终开启和阻止非 VPN 连接，才能防止服务退出时流量直连。")
                 TextButton({runCatching {a.startActivity(Intent(Settings.ACTION_VPN_SETTINGS))}}){Text("打开系统 VPN 设置")}
-                Small("节点测速通过各自代理访问 Cloudflare 或 Google 的 HTTPS 204 地址。显示的是上次实测延迟和时间，未通过不一定代表节点失效。")
+                Small("节点测速通过各自代理访问 Cloudflare 或 Google 的 HTTPS 204 地址。首访包含代理建连和握手。复用是同一连接的下一次请求，只有成功时才显示。首页和延迟排序使用首访耗时。未通过不一定代表节点失效。")
                 Head("Luma VPN "+BuildConfig.VERSION_NAME)
                 Small("Hiddify Core v5.9.15 · Hiddify sing-box\nhttps://github.com/hiddify/hiddify-core\nGPL v3 及上游附加条款，非商业使用。独立界面、存储、订阅与 Android 集成。")
                 Small("AndroidX、Kotlin、OkHttp、Gson、ZXing、SnakeYAML、Zip4j · Apache 2.0。完整许可证见随附源码。")

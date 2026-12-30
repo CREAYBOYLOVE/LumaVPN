@@ -1,14 +1,15 @@
 # 安装与使用
 
-[项目首页](../README.md) · [下载 1.0.14](https://github.com/CREAYBOYLOVE/LumaVPN/releases/tag/v1.0.14) · [已知问题](TESTING.md)
+[项目首页](../README.md) · [下载 1.0.18](https://github.com/CREAYBOYLOVE/LumaVPN/releases/tag/v1.0.18) · [已知问题](TESTING.md)
 
 ## 选择安装包
 
+1.0.18 发布的是 ARM64 版。请确认设备支持 arm64-v8a，升级时 VPN 可能暂时断开。
+
 | 下载项 | 适用场景 |
 | --- | --- |
-| [ARM64 正式版](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.14/LumaVPN-v1.0.14-arm64-v8a.apk) | 主流 64 位 ARM 手机优先选，约 52.5 MiB |
-| [通用正式版](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.14/LumaVPN-v1.0.14-universal.apk) | 不确定架构时选择。含 ARM64、ARM32、x86、x86_64，约 178.0 MiB |
-| [SHA256SUMS.txt](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.14/SHA256SUMS.txt) | 对照文件名和摘要检查下载是否完整 |
+| [ARM64 正式版](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.18/LumaVPN-v1.0.18-arm64-v8a.apk) | 主流 64 位 ARM 手机优先选，约 53.2 MiB |
+| [SHA256SUMS.txt](https://github.com/CREAYBOYLOVE/LumaVPN/releases/download/v1.0.18/SHA256SUMS.txt) | 对照文件名和摘要检查下载是否完整 |
 
 安装前确认来源和包名 `app.luma.vpn`。已有同签名版本可以直接覆盖安装。若系统提示签名不一致，请停止安装并核对来源。卸载会移除本地数据和加密密钥。
 
@@ -37,6 +38,8 @@
 「兼容」表示仅指定 h3 的 AnyTLS 节点经默认 ALPN 重试后通过。原始订阅保留，手动重测从原配置开始。兼容重试可能延长检测时间。暂停或删除当前订阅，或更新移除正在使用的节点，会停止 VPN，请重新选择。
 
 点右上角表盘检测当前筛选范围，每批最多同时检测 64 条线路。每个节点通过对应代理访问 HTTPS 204 检测站点。点延迟数字可以重测单条，点叉号会取消未完成的检测。测试通过只说明这次请求成功。自动优选在当前订阅内参考代理访问结果、失败次数、延迟和波动等因素。
+
+「首访」包含建连时间，「复用」仅在第二次请求确实使用同一连接且成功时出现。手动批量检测至少 8 条且只有部分线路失败时，轻连会对网络失败项再检查一次。要手动复测，先点「未通过」，再点测速图标。多次结果代表每条线路最近一次检测的状态。
 
 ## 在同一国家内切换
 
